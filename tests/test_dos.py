@@ -31,9 +31,9 @@ import pytest
 from crypto_utils import keygen
 from chain_utils import compute_txid
 
-# from miner import utxo_initialize, utxo_apply_transaction, transaction_validate
+# from miner import Miner
 
-from solutions.miner import utxo_initialize, utxo_apply_transaction, transaction_validate
+from solutions.miner import Miner
 
 from tests.conftest import _make_signed_tx
 
@@ -50,10 +50,10 @@ TIME_LIMIT_LOOKUP_S = 0.01  # Seconds allowed for a single lookup in a large set
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _build_large_utxo_set(n: int) -> tuple[dict, list]:
+def _build_large_utxo_set(n: int) -> tuple:
     """
-    Build a UTXO set with exactly n entries and return
-    (utxo_set, list_of_outpoints) where every outpoint is currently in the set.
+    Build a Miner with exactly n UTXOs and return
+    (miner, list_of_outpoints) where every outpoint is currently in the set.
 
     We use a single genesis transaction with n outputs to one shared public key.
     This is fast (one keygen call, one txid computation) and produces a UTXO
@@ -68,10 +68,10 @@ def _build_large_utxo_set(n: int) -> tuple[dict, list]:
     genesis_block = {"prev_hash": None, "transaction": genesis_tx}
     g_txid = compute_txid(genesis_tx)
 
-    utxo_set = utxo_initialize(genesis_block)
+    miner = Miner(genesis_block)
     outpoints = [(g_txid, i) for i in range(n)]
 
-    return utxo_set, outpoints
+    return miner, outpoints
 
 
 # ---------------------------------------------------------------------------
@@ -88,11 +88,11 @@ class TestDoSRobustness:
         this test for LARGE_N ≥ 1000.
         """
         start = time.perf_counter()
-        utxo_set, _ = _build_large_utxo_set(LARGE_N)
+        miner, _ = _build_large_utxo_set(LARGE_N)
         elapsed = time.perf_counter() - start
 
-        assert len(utxo_set) == LARGE_N, (
-            f"Expected {LARGE_N} UTXOs, got {len(utxo_set)}"
+        assert len(miner.utxo_set) == LARGE_N, (
+            f"Expected {LARGE_N} UTXOs, got {len(miner.utxo_set)}"
         )
         assert elapsed < TIME_LIMIT_BULK_S, (
             f"Bulk insertion of {LARGE_N} UTXOs took {elapsed:.2f}s "
@@ -105,7 +105,8 @@ class TestDoSRobustness:
         A membership lookup in a UTXO set of size LARGE_N must be fast.
         O(1) expected for dict; O(log n) for balanced BST. O(n) is too slow.
         """
-        utxo_set, outpoints = _build_large_utxo_set(LARGE_N)
+        miner, outpoints = _build_large_utxo_set(LARGE_N)
+        utxo_set = miner.utxo_set
         # The last outpoint is guaranteed to be in the set (nothing is spent).
         target = outpoints[-1]
 
@@ -120,7 +121,8 @@ class TestDoSRobustness:
 
     def test_missing_lookup_fast(self):
         """Negative lookup (key not present) must also be fast."""
-        utxo_set, _ = _build_large_utxo_set(LARGE_N)
+        miner, _ = _build_large_utxo_set(LARGE_N)
+        utxo_set = miner.utxo_set
         missing_key = ("z" * 64, 9999)
 
         start = time.perf_counter()
@@ -137,7 +139,8 @@ class TestDoSRobustness:
         Removing LARGE_N // 2 UTXOs must also complete quickly.
         O(n) total deletions × O(1) each = O(n) overall.
         """
-        utxo_set, outpoints = _build_large_utxo_set(LARGE_N)
+        miner, outpoints = _build_large_utxo_set(LARGE_N)
+        utxo_set = miner.utxo_set
         keys_to_delete = outpoints[: LARGE_N // 2]
 
         start = time.perf_counter()
@@ -156,7 +159,8 @@ class TestDoSRobustness:
         all inserted outpoints must be present; fabricated ones must not be.
         """
         n = 200
-        utxo_set, outpoints = _build_large_utxo_set(n)
+        miner, outpoints = _build_large_utxo_set(n)
+        utxo_set = miner.utxo_set
 
         assert len(utxo_set) == n, f"Expected {n} UTXOs, got {len(utxo_set)}"
 
@@ -173,36 +177,36 @@ class TestDoSRobustness:
         only the new outpoints must appear.
         """
         sk_a, pk_a = keygen()
-        sk_b, pk_b = keygen()
+        _, pk_b = keygen()
 
         genesis_tx = {"inputs": [], "outputs": [{"value": 100, "recipient": pk_a}]}
         genesis = {"prev_hash": None, "transaction": genesis_tx}
         g_txid = compute_txid(genesis_tx)
 
-        utxo_set = utxo_initialize(genesis)
-        assert (g_txid, 0) in utxo_set
+        miner = Miner(genesis)
+        assert (g_txid, 0) in miner.utxo_set
 
         tx = _make_signed_tx(
             [(g_txid, 0, sk_a)],
             [{"value": 60, "recipient": pk_b}, {"value": 40, "recipient": pk_a}],
         )
-        utxo_apply_transaction(utxo_set, tx)
+        miner.apply_transaction(tx)
         new_txid = compute_txid(tx)
 
-        assert (g_txid, 0) not in utxo_set, "Spent outpoint still in UTXO set"
-        assert (new_txid, 0) in utxo_set, "New outpoint 0 missing"
-        assert (new_txid, 1) in utxo_set, "New outpoint 1 missing"
-        assert len(utxo_set) == 2  # genesis had 1, removed 1, added 2 → 2
+        assert (g_txid, 0) not in miner.utxo_set, "Spent outpoint still in UTXO set"
+        assert (new_txid, 0) in miner.utxo_set, "New outpoint 0 missing"
+        assert (new_txid, 1) in miner.utxo_set, "New outpoint 1 missing"
+        assert len(miner.utxo_set) == 2  # genesis had 1, removed 1, added 2 → 2
 
     @pytest.mark.parametrize("n", [100, 500, 1000])
     def test_validate_lookup_scales(self, n):
         """
-        The UTXO lookup performed inside transaction_validate must be fast
+        The UTXO lookup performed inside validate_transaction must be fast
         regardless of UTXO set size. We time a validate call that fails at
         the nonexistent-UTXO check (check 2) — this exercises only the lookup
         path and avoids any EC operations.
         """
-        utxo_set, _ = _build_large_utxo_set(n)
+        miner, _ = _build_large_utxo_set(n)
 
         # Reference a txid that does not exist in the UTXO set.
         fake_txid = "f" * 64
@@ -214,12 +218,12 @@ class TestDoSRobustness:
 
         start = time.perf_counter()
         try:
-            transaction_validate(tx, utxo_set, set())
+            miner.validate_transaction(tx, set())
         except ValueError:
             pass  # Expected: nonexistent UTXO.
         elapsed = time.perf_counter() - start
 
         assert elapsed < 0.1, (
-            f"transaction_validate lookup with n={n} took {elapsed:.3f}s. "
+            f"validate_transaction lookup with n={n} took {elapsed:.3f}s. "
             "Lookup should be O(1) or O(log n)."
         )

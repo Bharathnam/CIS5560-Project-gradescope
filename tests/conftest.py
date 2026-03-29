@@ -23,7 +23,7 @@ from crypto_utils import keygen, sign
 from chain_utils import compute_txid, compute_block_hash, compute_signing_bytes
 
 # Import from the reference solution so the fixtures are always correct.
-from solutions.miner import utxo_initialize, utxo_apply_transaction
+from solutions.miner import Miner
 
 
 # ---------------------------------------------------------------------------
@@ -191,16 +191,6 @@ def simple_chain(keys, genesis_block):
     return chain
 
 
-@pytest.fixture(scope="session")
-def utxo_simple(simple_chain):
-    """UTXO set after replaying all of simple_chain."""
-    genesis = simple_chain[0]
-    utxo_set = utxo_initialize(genesis)
-    for block in simple_chain[1:]:
-        utxo_apply_transaction(utxo_set, block["transaction"])
-    return utxo_set
-
-
 # ---------------------------------------------------------------------------
 # AML chain fixture
 # ---------------------------------------------------------------------------
@@ -273,11 +263,37 @@ def aml_chain(keys, genesis_aml_block):
     return chain
 
 
+# ---------------------------------------------------------------------------
+# Large-chain fixture for head-tracking / incremental-scan tests
+# ---------------------------------------------------------------------------
+
 @pytest.fixture(scope="session")
-def utxo_aml(aml_chain):
-    """UTXO set after replaying all of aml_chain."""
-    genesis = aml_chain[0]
-    utxo_set = utxo_initialize(genesis)
-    for block in aml_chain[1:]:
-        utxo_apply_transaction(utxo_set, block["transaction"])
-    return utxo_set
+def large_chain_and_head(keys):
+    """
+    Returns (full_chain, pre_scan_chain) for incremental-scan performance tests.
+
+    pre_scan_chain: 500 filler blocks, all with empty transactions (no outputs
+        for any wallet).  The wallet can scan these to establish its head.
+    full_chain: pre_scan_chain + exactly one new block whose single output pays
+        42 coins to Alice.
+
+    The pre_scan_chain and full_chain share the same list objects up to block
+    499, so building both is cheap.
+    """
+    alice_pk = keys["alice"][1]
+
+    N_FILLER = 500
+    genesis = {"prev_hash": None, "transaction": {"inputs": [], "outputs": []}}
+    chain = [genesis]
+    for _ in range(N_FILLER - 1):
+        prev_hash = compute_block_hash(chain[-1])
+        chain.append({"prev_hash": prev_hash, "transaction": {"inputs": [], "outputs": []}})
+
+    pre_scan_chain = list(chain)  # snapshot: first N_FILLER blocks
+
+    # Append one block that pays Alice 42 coins.
+    new_tx = {"inputs": [], "outputs": [{"value": 42, "recipient": alice_pk}]}
+    prev_hash = compute_block_hash(chain[-1])
+    full_chain = chain + [{"prev_hash": prev_hash, "transaction": new_tx}]
+
+    return full_chain, pre_scan_chain

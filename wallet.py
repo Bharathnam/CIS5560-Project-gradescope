@@ -1,7 +1,7 @@
 """
 wallet.py — Wallet implementation for the CIS 5560 blockchain project.
 
-YOUR TASK: implement every function marked with `raise NotImplementedError`.
+YOUR TASK: implement every method marked with `raise NotImplementedError`.
 
 You may import anything from crypto_utils and chain_utils.
 You may also use the Python standard library (json, os, etc.).
@@ -16,153 +16,145 @@ Wallet file format (JSON dict):
         "nonce":      "<12-byte hex>",
         "ciphertext": "<AES-GCM ciphertext + 16-byte tag, hex>"
     }
-
-Wallet state (in-memory dict, NOT written to disk as-is):
-    {
-        "secret_key": "<32-byte hex>",
-        "public_key": "<33-byte hex>"
-    }
 """
 
 import json
 import os
 
 from crypto_utils import keygen, sign, verify, kdf, aes_encrypt, aes_decrypt
-from chain_utils import parse_transaction, compute_txid, compute_signing_bytes
+from chain_utils import parse_transaction, compute_txid, compute_signing_bytes, compute_block_hash
 
 
-# ---------------------------------------------------------------------------
-# Key management and wallet file
-# ---------------------------------------------------------------------------
-
-def wallet_create(passphrase: str) -> dict:
+class Wallet:
     """
-    Create a new wallet.
+    An in-memory wallet that manages a secp256k1 keypair and interacts
+    with the blockchain.
 
-    Steps:
-    1. Generate one fresh secp256k1 keypair using keygen().
-    2. Serialize the keypair as a JSON plaintext:
-           {"secret_key": "<hex>", "public_key": "<hex>"}
-    3. Derive an AES key from passphrase using kdf() with a fresh random salt
-       (16 bytes from os.urandom).
-    4. Encrypt the plaintext using aes_encrypt().
-    5. Return the wallet file dict with the fields shown in the module docstring.
-
-    Args:
-        passphrase: The user's passphrase string.
-
-    Returns:
-        A wallet file dict (suitable for json.dumps).
+    Attributes:
+        secret_key (str): Hex-encoded 32-byte private key.
+        public_key (str): Hex-encoded 33-byte compressed public key.
+        head (str | None): Hash of the last block this wallet has scanned,
+            or None if the wallet has never scanned a chain.
     """
-    raise NotImplementedError
 
+    def __init__(self, secret_key: str, public_key: str, head: str | None = None) -> None:
+        """
+        Args:
+            secret_key: Hex-encoded 32-byte private key.
+            public_key: Hex-encoded 33-byte compressed public key.
+            head: Hash of the last block this wallet has scanned, or None.
+        """
+        self.secret_key = secret_key
+        self.public_key = public_key
+        self.head = head
 
-def wallet_open(wallet_file: dict, passphrase: str) -> dict:
-    """
-    Open an existing wallet file and return the in-memory wallet state.
+    # -----------------------------------------------------------------------
+    # Factory constructors
+    # -----------------------------------------------------------------------
 
-    Steps:
-    1. Extract salt, nonce, and ciphertext from wallet_file.
-    2. Re-derive the AES key from passphrase and salt using kdf().
-    3. Decrypt the ciphertext using aes_decrypt().
-    4. Parse the plaintext JSON and return it as the wallet state dict.
+    @classmethod
+    def create(cls, passphrase: str) -> "Wallet":
+        """
+        Create a brand-new wallet with a freshly generated keypair.
 
-    Args:
-        wallet_file: A wallet file dict (as returned by wallet_create or
-                     wallet_save).
-        passphrase:  The user's passphrase.
+        Args:
+            passphrase: The user's passphrase (for save() calls).
 
-    Returns:
-        Wallet state dict: {"secret_key": "<hex>", "public_key": "<hex>"}
+        Returns:
+            A new Wallet instance.
+        """
+        raise NotImplementedError
 
-    Raises:
-        ValueError: If the passphrase is wrong or the file is malformed.
-    """
-    raise NotImplementedError
+    @classmethod
+    def load(cls, wallet_file: dict, passphrase: str) -> "Wallet":
+        """
+        Load a wallet from an encrypted wallet file dict.
 
+        Args:
+            wallet_file: Dict as returned by Wallet.save().
+            passphrase:  The user's passphrase.
 
-def wallet_save(wallet_state: dict, passphrase: str) -> dict:
-    """
-    Re-encrypt a wallet state and return it as a wallet file dict.
+        Returns:
+            A Wallet instance with the stored keys.
 
-    This is the inverse of wallet_open: take an in-memory wallet_state,
-    encrypt it, and return a fresh wallet file dict (with a new random salt
-    and nonce).
+        Raises:
+            ValueError: If the passphrase is wrong or the file is malformed.
+        """
+        raise NotImplementedError
 
-    Args:
-        wallet_state: Dict with keys "secret_key" and "public_key" (hex strings).
-        passphrase:   The passphrase to protect the wallet.
+    # -----------------------------------------------------------------------
+    # Persistence
+    # -----------------------------------------------------------------------
 
-    Returns:
-        A wallet file dict (suitable for json.dumps).
-    """
-    raise NotImplementedError
+    def save(self, passphrase: str) -> dict:
+        """
+        Encrypt the wallet and return a wallet file dict.
 
+        Each call must produce a fresh random salt so two saves with the same
+        passphrase produce different ciphertexts.
 
-# ---------------------------------------------------------------------------
-# Scanning for owned coins
-# ---------------------------------------------------------------------------
+        Args:
+            passphrase: The passphrase to protect the saved wallet.
 
-def wallet_scan_for_coins(chain: list[dict], wallet_state: dict) -> list[dict]:
-    """
-    Scan the blockchain and return the wallet's current unspent outputs.
+        Returns:
+            A wallet file dict (see module docstring for format).
+        """
+        raise NotImplementedError
 
-    Strategy:
-    - Walk every block in the chain from genesis to tip.
-    - For each transaction, check every output: if output["recipient"] matches
-      the wallet's public key, record it as a candidate UTXO.
-    - For each transaction, check every input: if the input spends a candidate
-      UTXO (i.e., prev_txid + prev_out_idx matches one we recorded), remove it.
-    - Return whatever candidates remain (those are the wallet's current UTXOs).
+    # -----------------------------------------------------------------------
+    # Blockchain interaction
+    # -----------------------------------------------------------------------
 
-    Args:
-        chain:        Ordered list of block dicts (genesis first).
-        wallet_state: In-memory wallet state from wallet_open().
+    def scan_for_coins(self, chain: list[dict]) -> list[dict]:
+        """
+        Scan the blockchain incrementally and return this wallet's UTXOs.
 
-    Returns:
-        List of UTXO dicts, each with:
+        On each call the wallet processes only blocks it has not seen before,
+        using self.head (the hash of the last processed block) to find the
+        resume point. If self.head is None, scanning starts from genesis.
+
+        Scanning must be efficient: locating the saved head should be O(diff)
+        where diff is the number of new blocks, not O(chain length).
+
+        After scanning, self.head is updated to the hash of chain[-1].
+
+        Args:
+            chain: Ordered list of block dicts (genesis first).
+
+        Returns:
+            List of UTXO dicts currently owned by this wallet. Each dict
+            contains at least: txid, out_idx, value, recipient.
+
+        Raises:
+            ValueError: If self.head is set but not found anywhere in chain.
+        """
+        raise NotImplementedError
+
+    def classify_coins_by_taint(
+        self,
+        chain: list[dict],
+        blocklist: set[str],
+    ) -> dict:
+        """
+        Classify each owned UTXO as tainted or untainted.
+
+        A UTXO is TAINTED if any output in its full ancestry (recursively
+        following transaction inputs back to genesis) was ever paid to an
+        address in blocklist. Otherwise it is UNTAINTED.
+
+        Classification must be efficient for repeated calls: if the blocklist
+        has not changed since the last call, no ancestry traversal should be
+        needed. Updates to the blocklist should trigger re-examination only
+        for coins whose status may have changed.
+
+        Args:
+            chain:     Ordered list of block dicts (genesis first).
+            blocklist: Set of blocklisted public key hex strings.
+
+        Returns:
             {
-                "txid":      <str>,   # txid of the transaction containing this output
-                "out_idx":   <int>,   # index in that transaction's outputs list
-                "value":     <int>,   # coin value
-                "recipient": <str>    # public key hex (equals wallet's public_key)
+                "tainted":   [<utxo_dict>, ...],
+                "untainted": [<utxo_dict>, ...]
             }
-    """
-    raise NotImplementedError
-
-
-# ---------------------------------------------------------------------------
-# Retroactive AML / taint classification
-# ---------------------------------------------------------------------------
-
-def wallet_classify_coins_by_taint(
-    chain: list[dict],
-    owned_utxos: list[dict],
-    blocklist: set[str],
-) -> dict:
-    """
-    Classify each owned UTXO as tainted or untainted.
-
-    A UTXO is TAINTED if any output in its full ancestry was ever paid to a
-    blocklisted address. "Ancestry" means: follow the inputs of the transaction
-    that produced this UTXO back to the outputs they spent, then follow those
-    transactions' inputs, and so on recursively, all the way back to genesis.
-
-    A UTXO is UNTAINTED if none of its ancestors (including itself) was paid
-    to a blocklisted address.
-
-    Hint: build a txid → transaction lookup dict first, then implement a
-    recursive (or iterative) traversal.
-
-    Args:
-        chain:       Ordered list of block dicts (genesis first).
-        owned_utxos: List of UTXO dicts from wallet_scan_for_coins().
-        blocklist:   Set of blocklisted public key hex strings.
-
-    Returns:
-        {
-            "tainted":   [<utxo_dict>, ...],
-            "untainted": [<utxo_dict>, ...]
-        }
-    """
-    raise NotImplementedError
+        """
+        raise NotImplementedError

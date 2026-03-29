@@ -8,8 +8,8 @@
 4. [Data Formats](#4-data-formats)
 5. [crypto_utils.py](#5-crypto_utilspy)
 6. [chain_utils.py](#6-chain_utilspy)
-7. [wallet.py (Student Stubs)](#7-walletpy-student-stubs)
-8. [miner.py (Student Stubs)](#8-minerpy-student-stubs)
+7. [wallet.py (Student Submission)](#7-walletpy-student-submission)
+8. [miner.py (Student Submission)](#8-minerpy-student-submission)
 9. [solutions/wallet.py (Reference Implementation)](#9-solutionswalletpy-reference-implementation)
 10. [solutions/miner.py (Reference Implementation)](#10-solutionsminerpy-reference-implementation)
 11. [scripts/generate_chains.py](#11-scriptsgenerate_chainspy)
@@ -27,11 +27,11 @@
 
 This project implements a simplified, local-only UTXO-based blockchain in Python. There is no networking, no consensus, and no forks — the chain is a single append-only log. Each block contains exactly one transaction.
 
-Students implement two modules:
-- **`wallet.py`** — encrypted key storage, chain scanning, retroactive AML taint tracing.
-- **`miner.py`** — UTXO bookkeeping, transaction validation, AML enforcement, block appending.
+Students implement two classes:
+- **`Wallet`** (in `wallet.py`) — encrypted key storage, incremental chain scanning, stateful AML taint classification.
+- **`Miner`** (in `miner.py`) — UTXO bookkeeping, transaction validation, AML enforcement, block appending.
 
-Everything else (cryptographic primitives, chain format, test data) is provided.
+Everything else (cryptographic primitives, chain format, test data) is provided. **Student files are minimal stubs**: they define method signatures and describe input/output contracts, but prescribe no data structures or algorithms. Students are expected to make and justify those design decisions themselves.
 
 ---
 
@@ -43,8 +43,8 @@ project/
 ├── crypto_utils.py          # Provided (read-only). All cryptographic primitives.
 ├── chain_utils.py           # Provided (read-only). Block/chain parsing and hashing.
 │
-├── wallet.py                # ← Student submission file (stubs to fill in).
-├── miner.py                 # ← Student submission file (stubs to fill in).
+├── wallet.py                # ← Student submission file (Wallet class skeleton).
+├── miner.py                 # ← Student submission file (Miner class skeleton).
 │
 ├── solutions/
 │   ├── __init__.py
@@ -65,12 +65,14 @@ project/
 ├── tests/
 │   ├── __init__.py
 │   ├── conftest.py          # Shared pytest fixtures (generates all test data inline).
-│   ├── test_miner.py        # 28 miner tests.
-│   ├── test_wallet.py       # 39 wallet tests.
-│   └── test_dos.py          # 9 DoS robustness / timing tests.
+│   ├── test_miner.py        # 26 Miner class tests (hidden from students).
+│   ├── test_wallet.py       # 48 Wallet class tests (hidden from students).
+│   ├── test_dos.py          # 9 DoS robustness / timing tests (hidden from students).
+│   └── test_micro.py        # 43 self-contained student-facing sanity tests.
 │
 ├── requirements.txt         # cryptography, pytest
-└── spec.md                  # Project specification for students.
+├── spec.md                  # Student-facing project specification.
+└── docs.md                  # This file (instructor documentation).
 ```
 
 ---
@@ -84,7 +86,7 @@ python3.12 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-Python 3.10+ is required (uses `X | Y` union type syntax and `match`-style type hints).
+Python 3.10+ is required (uses `X | Y` union type syntax).
 
 ### Run tests against student submission
 
@@ -94,16 +96,29 @@ Place the student's `wallet.py` and `miner.py` in the project root, then:
 PYTHONPATH=. .venv/bin/pytest tests/ -v
 ```
 
+### Run only the student micro tests
+
+`tests/test_micro.py` is the file given to students for self-checking. It imports from
+`wallet.py` and `miner.py` directly. Students run:
+
+```bash
+PYTHONPATH=. .venv/bin/pytest tests/test_micro.py -v
+```
+
+All 43 tests in this file are self-contained (no shared fixtures, no timing assertions).
+Passing them all does not guarantee a full grade, but failing any indicates a fundamental
+bug.
+
 ### Run tests against the reference solution
 
 In `tests/test_miner.py` and `tests/test_wallet.py`, change the import block at the top:
 
 ```python
 # From student submission:
-from miner import utxo_initialize, ...
+from miner import Miner
 
 # To reference solution:
-from solutions.miner import utxo_initialize, ...
+from solutions.miner import Miner
 ```
 
 ### Generate chain fixture files (optional)
@@ -260,20 +275,6 @@ The **plaintext** (before encryption) is the UTF-8 encoding of:
 
 A JSON array of compressed public key hex strings (66 chars each).
 
-### 4.7 UTXO set (in-memory only)
-
-The UTXO set is a Python `dict` mapping outpoint tuples to output dicts:
-
-```python
-{
-    ("a3f9...", 0): {"value": 40, "recipient": "02ab..."},
-    ("a3f9...", 1): {"value": 10, "recipient": "03cd..."},
-}
-```
-
-Key: `(txid: str, out_idx: int)` — the outpoint uniquely identifies one transaction output.
-Value: `{"value": int, "recipient": str}` — the output's value and locked-to address.
-
 ---
 
 ## 5. `crypto_utils.py`
@@ -383,71 +384,40 @@ plaintext = aes_decrypt(key, nonce_hex, ciphertext_hex)
 
 Load a chain JSON file and return an ordered list of block dicts (genesis at index 0).
 
-```python
-chain = parse_chain("chains/chain_simple.json")
-```
-
 ---
 
 ### `parse_transaction(block: dict) -> dict`
 
-Extract and return the `"transaction"` dict from a block dict.
-
-```python
-tx = parse_transaction(block)
-```
-
-Equivalent to `block["transaction"]`, but use this helper for clarity.
+Extract and return the `"transaction"` dict from a block dict. Equivalent to
+`block["transaction"]`.
 
 ---
 
 ### `compute_block_hash(block: dict) -> str`
 
-Compute the canonical SHA-256 hex hash of a block (64-character hex string).
-
-```python
-h = compute_block_hash(chain[-1])
-```
-
-Covers both `prev_hash` and `transaction` (with signatures). This is the value stored
-in the next block's `prev_hash` field.
+Compute the canonical SHA-256 hex hash of a block (64-character hex string). Covers
+both `prev_hash` and `transaction` (with signatures).
 
 ---
 
 ### `compute_txid(transaction: dict) -> str`
 
 Compute the canonical SHA-256 hex txid of a transaction (64-character hex string).
-
-```python
-txid = compute_txid(tx)
-```
-
 Covers the full transaction including input signatures.
 
 ---
 
 ### `compute_signing_bytes(transaction: dict) -> bytes`
 
-Return the bytes to pass to `sign()` / `verify()` for signing a transaction.
-
-```python
-msg = compute_signing_bytes(tx)
-sig = sign(sk_hex, msg)
-```
-
-Returns the UTF-8-encoded canonical JSON of the transaction with all `"signature"`
-fields set to `null`. Do **not** hash these bytes yourself — `sign()` and `verify()`
-apply SHA-256 internally.
+Return the bytes to pass to `sign()` / `verify()`. Returns the UTF-8-encoded canonical
+JSON of the transaction with all `"signature"` fields set to `null`. Do **not** hash
+these bytes yourself — `sign()` and `verify()` apply SHA-256 internally.
 
 ---
 
 ### `load_blocklist(path: str) -> set[str]`
 
 Load `blocklist.json` and return a Python `set` of public key hex strings.
-
-```python
-blocklist = load_blocklist("blocklist.json")
-```
 
 ---
 
@@ -457,165 +427,148 @@ Write a chain to a JSON file. Used by `generate_chains.py`.
 
 ---
 
-## 7. `wallet.py` (Student Stubs)
+## 7. `wallet.py` (Student Submission)
 
-Students fill in the five functions below. The file may import freely from
-`crypto_utils`, `chain_utils`, and the Python standard library.
-
----
-
-### `wallet_create(passphrase: str) -> dict`
-
-Create a new wallet and return it as a wallet file dict.
-
-**Steps:**
-1. Call `keygen()` to generate one fresh keypair.
-2. Generate 16 random bytes as the salt (`os.urandom(16)`).
-3. Call `kdf(passphrase, salt_hex)` to derive the AES key.
-4. Serialize the keypair as JSON plaintext: `{"secret_key": ..., "public_key": ...}`.
-5. Call `aes_encrypt(key, plaintext)` to get `(nonce_hex, ciphertext_hex)`.
-6. Return the wallet file dict (see §4.5 format).
-
-**Returns:** wallet file dict (suitable for `json.dumps`).
+Students implement the `Wallet` class. **The stub prescribes no data structures or
+algorithms** — students choose and justify their own internal design. The only fixed
+points are the public method signatures and the behavioral contracts described below.
 
 ---
 
-### `wallet_open(wallet_file: dict, passphrase: str) -> dict`
+### `class Wallet`
 
-Decrypt and return the in-memory wallet state.
+Fixed public attributes (set in `__init__`):
+- `secret_key: str` — hex-encoded 32-byte private key.
+- `public_key: str` — hex-encoded 33-byte compressed public key.
+- `head: str | None` — hash of the last block scanned, or `None`.
 
-**Steps:**
-1. Extract `salt`, `nonce`, `ciphertext` from `wallet_file`.
-2. Call `kdf(passphrase, salt_hex)` to re-derive the AES key.
-3. Call `aes_decrypt(key, nonce_hex, ciphertext_hex)` — raises `ValueError` on wrong passphrase.
-4. Parse and return the plaintext JSON as a dict: `{"secret_key": ..., "public_key": ...}`.
+Any additional internal state (UTXO tracking, taint caching, blocklist tracking) is
+left entirely to the student.
+
+---
+
+### `Wallet(secret_key, public_key, head=None)`
+
+Direct constructor — stores the keypair and optional head as instance attributes.
+Provided so tests can build a wallet from a known keypair without encryption.
+
+---
+
+### `Wallet.create(passphrase) -> Wallet`  *(classmethod)*
+
+Create a brand-new wallet with a freshly generated keypair. Returns a `Wallet` instance.
+
+---
+
+### `Wallet.load(wallet_file, passphrase) -> Wallet`  *(classmethod)*
+
+Decrypt a wallet file dict and return a `Wallet` instance with the stored keys.
 
 **Raises:** `ValueError` if the passphrase is wrong or the file is malformed.
 
 ---
 
-### `wallet_save(wallet_state: dict, passphrase: str) -> dict`
+### `wallet.save(passphrase) -> dict`
 
-Re-encrypt a wallet state and return it as a fresh wallet file dict.
-
-Identical to `wallet_create` except the keypair comes from `wallet_state` rather than
-being freshly generated. A new random salt and nonce are used on every call.
-
----
-
-### `wallet_scan_for_coins(chain: list[dict], wallet_state: dict) -> list[dict]`
-
-Scan the full chain and return the wallet's current unspent outputs.
-
-**Algorithm:**
-- Walk every block from genesis to tip.
-- For each transaction:
-  - For each output: if `output["recipient"] == wallet_state["public_key"]`, record it
-    as a candidate UTXO keyed by `(txid, out_idx)`.
-  - For each input: if `(inp["prev_txid"], inp["prev_out_idx"])` is in the candidate
-    map, remove it (the coin was spent).
-- Return the remaining candidates as a list.
-
-**Returns:** List of UTXO dicts, each with fields:
-```python
-{
-    "txid":      str,   # txid of the creating transaction
-    "out_idx":   int,   # index in that transaction's outputs
-    "value":     int,   # coin value
-    "recipient": str    # equals wallet_state["public_key"]
-}
-```
+Encrypt the wallet and return a wallet file dict (see §4.5 format). Each call must
+produce a fresh random salt so two saves with the same passphrase yield different
+ciphertexts.
 
 ---
 
-### `wallet_classify_coins_by_taint(chain, owned_utxos, blocklist) -> dict`
+### `wallet.scan_for_coins(chain) -> list[dict]`
+
+Scan the blockchain **incrementally** and return this wallet's current UTXOs.
+
+- Uses `self.head` to resume from the last processed block. Scanning from scratch
+  (when `self.head is None`) starts at genesis.
+- Locating the saved head must be **O(diff)**, not O(chain length), where diff is the
+  number of new blocks since the last scan.
+- Updates `self.head` to `compute_block_hash(chain[-1])` after processing.
+- **Raises `ValueError`** if `self.head` is set but not found anywhere in the chain.
+
+**Returns:** list of UTXO dicts. Each dict contains at least:
+`txid`, `out_idx`, `value`, `recipient`.
+
+---
+
+### `wallet.classify_coins_by_taint(chain, blocklist) -> dict`
 
 Classify each owned UTXO as tainted or untainted.
 
-**Algorithm:**
-1. Build a `txid → transaction` lookup dict by iterating over the chain.
-2. For each UTXO, recursively trace its ancestry:
-   - Check: is `output["recipient"]` in `blocklist`? If yes → tainted.
-   - Recurse: for each input of the producing transaction, check that input's
-     referenced output the same way.
-   - If any ancestor is tainted → the UTXO is tainted.
-3. Return `{"tainted": [...], "untainted": [...]}`.
+A UTXO is **tainted** if any output in its full transitive ancestry (following
+transaction inputs recursively back to genesis) was ever paid to an address in
+`blocklist`. Otherwise it is **untainted**.
 
-**Important:** trace through the **full** transitive history (all the way back to
-genesis), not just one level.
+Classification must be **efficient for repeated calls**: if the blocklist has not
+changed since the last call, no ancestry traversal should be performed. Updates to
+the blocklist should trigger re-examination only for coins whose status may have
+changed.
 
 **Returns:**
 ```python
-{
-    "tainted":   [utxo_dict, ...],
-    "untainted": [utxo_dict, ...]
-}
+{"tainted": [utxo_dict, ...], "untainted": [utxo_dict, ...]}
 ```
 
 ---
 
-## 8. `miner.py` (Student Stubs)
+## 8. `miner.py` (Student Submission)
 
-Students fill in the four functions below.
-
----
-
-### `utxo_initialize(genesis_block: dict) -> dict`
-
-Build and return the initial UTXO set from the genesis block.
-
-The genesis transaction has no inputs. Every output becomes an initial UTXO keyed by
-`(compute_txid(genesis_tx), out_idx)`.
-
-**Data structure requirement:** Students must choose a structure that resists
-hash-flooding DoS attacks and briefly justify their choice in a comment. The reference
-solution uses Python's built-in `dict` and notes that Python's hash randomisation
-(`PYTHONHASHSEED`) prevents adversarial key construction.
+Students implement the `Miner` class. **The stub prescribes no data structures** —
+students choose and briefly justify their own internal representation for the UTXO set.
 
 ---
 
-### `utxo_apply_transaction(utxo_set: dict, transaction: dict) -> dict`
+### `class Miner`
 
-Apply a validated transaction to the UTXO set (mutate in place, return the same object).
+Fixed public attribute:
+- `chain: list[dict]` — the blockchain, genesis at index 0. Must be maintained so that
+  tests can inspect chain length and block hashes.
 
-- **Remove** each input's outpoint: `del utxo_set[(inp["prev_txid"], inp["prev_out_idx"])]`
-- **Add** each new output: `utxo_set[(compute_txid(tx), i)] = {"value": ..., "recipient": ...}`
+Any internal state used for UTXO tracking is left to the student.
 
 ---
 
-### `transaction_validate(transaction, utxo_set, blocklist) -> None`
+### `Miner(genesis_block)`
 
-Validate a transaction. Raise `ValueError` with a descriptive message if any check
-fails; return `None` implicitly if all pass.
+Initialize the miner from a genesis block. After construction the miner must be ready
+to validate and append further transactions. Students must include a brief comment
+explaining their choice of data structure for unspent output tracking.
+
+---
+
+### `miner.apply_transaction(transaction) -> None`
+
+Apply an already-validated transaction to internal UTXO state. Consumed outpoints must
+no longer be spendable; newly created outpoints must become spendable.
+
+---
+
+### `miner.validate_transaction(transaction, blocklist) -> None`
+
+Validate a transaction. Raises `ValueError` with a descriptive message if any check
+fails; returns `None` implicitly if all pass.
 
 **Checks (in order):**
 
-| # | Check | How to detect failure |
-|---|-------|-----------------------|
-| 1 | No duplicate input outpoints | `len(input_keys) != len(set(input_keys))` |
-| 2 | All inputs reference existing UTXOs | `(prev_txid, prev_out_idx) not in utxo_set` |
-| 3 | Valid ECDSA signature for each input | `verify(utxo["recipient"], compute_signing_bytes(tx), inp["signature"]) == False` |
-| 4 | Value conservation | `sum(input values) != sum(output values)` |
-| 5 | AML: no output to blocklisted address | `output["recipient"] in blocklist` |
+| # | Check |
+|---|-------|
+| 1 | No duplicate input outpoints within this transaction |
+| 2 | Every input's outpoint exists as an unspent output |
+| 3 | Every input carries a valid ECDSA signature from the UTXO's owner |
+| 4 | Total input value equals total output value |
+| 5 | No output pays to an address in `blocklist` |
 
-Note: compute `compute_signing_bytes(transaction)` once and reuse it for all inputs.
+For check 3: use `compute_signing_bytes(transaction)` to get the bytes to verify, and
+`verify()` from `crypto_utils`. Do **not** hash the signing bytes yourself.
 
 ---
 
-### `chain_append_block(chain, utxo_set, transaction, blocklist=None) -> tuple`
+### `miner.append_block(transaction, blocklist=None) -> None`
 
-Validate and append a new block.
-
-**Steps:**
-1. Call `transaction_validate(transaction, utxo_set, blocklist or set())`.
-   (ValueError propagates to caller — do not catch it.)
-2. `prev_hash = compute_block_hash(chain[-1])`
-3. Build `new_block = {"prev_hash": prev_hash, "transaction": transaction}`.
-4. `chain.append(new_block)`
-5. Call `utxo_apply_transaction(utxo_set, transaction)`.
-6. Return `(chain, utxo_set)`.
-
-**Returns:** `(updated_chain, updated_utxo_set)` — same objects, mutated in place.
+Validate and append a new block. The new block's `prev_hash` must equal
+`compute_block_hash(self.chain[-1])`. On failure, chain and UTXO state must remain
+unmodified. `ValueError` propagates to the caller.
 
 ---
 
@@ -623,63 +576,45 @@ Validate and append a new block.
 
 **For instructor use only. Do not distribute.**
 
-### `wallet_create`
+### Design overview
 
-```python
-def wallet_create(passphrase):
-    sk_hex, pk_hex = keygen()
-    salt_hex = os.urandom(16).hex()
-    key = kdf(passphrase, salt_hex)
-    plaintext = json.dumps(
-        {"secret_key": sk_hex, "public_key": pk_hex},
-        sort_keys=True, separators=(",", ":"),
-    ).encode("utf-8")
-    nonce_hex, ciphertext_hex = aes_encrypt(key, plaintext)
-    return {
-        "version": 1, "kdf": "scrypt",
-        "kdf_params": {"n": 16384, "r": 8, "p": 1},
-        "salt": salt_hex, "nonce": nonce_hex, "ciphertext": ciphertext_hex,
-    }
-```
+The reference wallet stores three pieces of internal state beyond the public attributes:
 
-### `wallet_open`
+- **`_utxos: dict`** keyed by `(txid, out_idx)`. Each value is a UTXO dict with the
+  standard fields (`txid`, `out_idx`, `value`, `recipient`) plus:
+  - `"taint"`: `"unknown"` | `"tainted"` | `"untainted"`
+  - `"culprit"`: the blocklisted address causing taint, or `None`
+  Newly discovered coins are added with `taint="unknown"` and `culprit=None`.
 
-```python
-def wallet_open(wallet_file, passphrase):
-    key = kdf(passphrase, wallet_file["salt"])
-    plaintext = aes_decrypt(key, wallet_file["nonce"], wallet_file["ciphertext"])
-    return json.loads(plaintext.decode("utf-8"))
-```
+- **`_blocklist: set[str]`** — the blocklist as submitted on the most recent
+  `classify_coins_by_taint` call. Starts empty.
 
-### `wallet_save`
+### `scan_for_coins`
 
-Identical structure to `wallet_create` but reads the keypair from `wallet_state`
-instead of calling `keygen()`.
+Searches backward from the chain tip to locate `self.head` (O(diff)). Processes only
+unseen blocks: adds outputs matching `self.public_key` as `taint="unknown"`, removes
+spent outpoints. Updates `self.head` to the new tip.
 
-### `wallet_scan_for_coins`
+### `classify_coins_by_taint`
 
-Uses a dict keyed by `(txid, out_idx)`:
-- Adds outputs matching `wallet_state["public_key"]`.
-- Removes entries whose outpoints appear as inputs in subsequent transactions.
-- Returns `list(owned.values())`.
+Implements a three-rule incremental diff against the stored `_blocklist`:
 
-### `wallet_classify_coins_by_taint`
+1. **Removed addresses** (`_blocklist - blocklist`): any coin whose stored `culprit`
+   matches a removed address is demoted to `taint="unknown"`. It may now be clean or
+   tainted by a different ancestor.
 
-Recursive DFS with a `visited` set to avoid revisiting outpoints:
+2. **Added addresses** (`blocklist - _blocklist`): every coin currently marked
+   `"untainted"` is demoted to `taint="unknown"`. Already-tainted coins are unaffected.
 
-```python
-def _is_tainted(txid, out_idx, visited):
-    if (txid, out_idx) in visited:
-        return False
-    visited.add((txid, out_idx))
-    tx = tx_map[txid]
-    if tx["outputs"][out_idx]["recipient"] in blocklist:
-        return True
-    for inp in tx["inputs"]:
-        if _is_tainted(inp["prev_txid"], inp["prev_out_idx"], visited):
-            return True
-    return False
-```
+3. **Investigate unknowns**: builds a `txid → tx` map from the chain, then for each
+   `"unknown"` coin walks its ancestry (DFS with a visited set) to find the first
+   blocklisted address. Updates `taint` and `culprit` in `_utxos` in place.
+
+If there are **no unknown coins** after the diff, the tx_map is never built and no
+chain traversal is performed. This is the common case after the first classification
+call when the blocklist has not changed.
+
+`_blocklist` is updated to the new blocklist at the end of each call.
 
 ---
 
@@ -687,50 +622,14 @@ def _is_tainted(txid, out_idx, visited):
 
 **For instructor use only. Do not distribute.**
 
-### `utxo_initialize`
+Uses a plain Python `dict` with `(txid: str, out_idx: int)` tuple keys and
+`{"value": int, "recipient": str}` values for the UTXO set. The comment in `__init__`
+notes that Python's hash-seed randomisation (`PYTHONHASHSEED`, enabled since Python 3.3)
+prevents adversarial key construction, making average-case O(1) lookup safe against
+hash-flooding attacks.
 
-```python
-def utxo_initialize(genesis_block):
-    # Python dict with hash randomisation (PYTHONHASHSEED) prevents
-    # adversarial key construction. Average O(1) lookup.
-    tx = parse_transaction(genesis_block)
-    txid = compute_txid(tx)
-    utxo_set = {}
-    for i, output in enumerate(tx["outputs"]):
-        utxo_set[(txid, i)] = {"value": output["value"], "recipient": output["recipient"]}
-    return utxo_set
-```
-
-### `utxo_apply_transaction`
-
-```python
-def utxo_apply_transaction(utxo_set, transaction):
-    txid = compute_txid(transaction)
-    for inp in transaction["inputs"]:
-        del utxo_set[(inp["prev_txid"], inp["prev_out_idx"])]
-    for i, output in enumerate(transaction["outputs"]):
-        utxo_set[(txid, i)] = {"value": output["value"], "recipient": output["recipient"]}
-    return utxo_set
-```
-
-### `transaction_validate`
-
-Full implementation: collects input keys, checks for duplicates, verifies each input
-against the UTXO set and ECDSA signature, sums values, checks AML. Computes
-`compute_signing_bytes(transaction)` once before the per-input loop.
-
-### `chain_append_block`
-
-```python
-def chain_append_block(chain, utxo_set, transaction, blocklist=None):
-    if blocklist is None:
-        blocklist = set()
-    transaction_validate(transaction, utxo_set, blocklist)
-    prev_hash = compute_block_hash(chain[-1])
-    chain.append({"prev_hash": prev_hash, "transaction": transaction})
-    utxo_apply_transaction(utxo_set, transaction)
-    return chain, utxo_set
-```
+`apply_transaction`, `validate_transaction`, and `append_block` follow the checks
+listed in §8 exactly.
 
 ---
 
@@ -769,7 +668,7 @@ Final UTXOs: Carol has 30+60=90, Bob has 20, Dave has 40.
 | Block | Transaction | Taint status |
 |-------|-------------|--------------|
 | 0 | genesis: Alice←100, **Eve**←50 | Eve's coin: **tainted** |
-| 1 | Eve (50) → 50→Carol | Eve spends; Carol's coin: **tainted** |
+| 1 | Eve (50) → 50→Carol | Carol's coin: **tainted** |
 | 2 | Carol (50) → 25→Dave, 25→Carol | Both outputs: **tainted** |
 | 3 | Alice (100) → 40→Bob, 60→Alice | Both outputs: **untainted** |
 | 4 | Alice (60) → 60→Dave | Dave's second coin: **untainted** |
@@ -780,38 +679,30 @@ Final UTXO taint:
 - Carol: 25 (tainted)
 - Dave: 60 (untainted, from Alice)
 
-### Helper functions in `generate_chains.py`
-
-#### `make_genesis(outputs) -> dict`
-
-Build a genesis block with `prev_hash=None` and no inputs.
-
-#### `make_transaction(inputs_info, outputs) -> dict`
-
-Build and sign a transaction:
-- `inputs_info`: list of `(prev_txid, prev_out_idx, secret_key_hex)`
-- Constructs unsigned transaction, computes signing bytes, signs each input.
-
-#### `append_block(chain, transaction) -> list`
-
-Compute `prev_hash = compute_block_hash(chain[-1])` and append a new block.
-
 ---
 
 ## 12. Test Suite
+
+The test suite is **fully self-contained** — all cryptographic data is generated inline
+by `conftest.py`; no pre-generated chain files are required.
+
+**All tests are behavioral.** No test probes internal data structure choices (e.g., how
+the UTXO set is keyed, what attribute names the student uses for internal state). Tests
+call public methods and assert on return values, raised exceptions, and observable
+side-effects (e.g., `len(miner.chain)`, `wallet.head`).
+
+---
 
 ### 12.1 `tests/conftest.py`
 
 Shared pytest fixtures, all `scope="session"` (generated once per test run).
 
-The test suite is **fully self-contained** — it generates all cryptographic data
-inline and does not require pre-generated chain files.
-
 #### Helper functions (not fixtures)
 
 **`_make_signed_tx(inputs_info, outputs) -> dict`**
 
-Build and sign a transaction using `compute_signing_bytes` + `sign`.
+Build and sign a transaction. `inputs_info` is a list of
+`(prev_txid, prev_out_idx, secret_key_hex)` tuples.
 
 **`_append_block(chain, transaction) -> list`**
 
@@ -825,80 +716,78 @@ Append a transaction as a new block, computing `prev_hash` from the chain tip.
 | `blocklist_set` | session | `{eve_pk}` |
 | `genesis_block` | session | Alice←100, Bob←50 |
 | `genesis_aml_block` | session | Alice←100, Eve(blocklisted)←50 |
-| `simple_chain` | session | 5-block chain (genesis + 4 txs) |
-| `utxo_simple` | session | UTXO set after replaying `simple_chain` |
-| `aml_chain` | session | 6-block chain with taint scenarios |
-| `utxo_aml` | session | UTXO set after replaying `aml_chain` |
-
-`utxo_simple` and `utxo_aml` are built using the **reference solution's**
-`utxo_initialize` and `utxo_apply_transaction` (imported from `solutions.miner`)
-so fixture correctness does not depend on the student's implementation.
+| `simple_chain` | session | 5-block chain (genesis + 4 txs, no AML involvement) |
+| `aml_chain` | session | 6-block chain with taint/blocklist scenarios |
+| `large_chain_and_head` | session | `(full_chain, pre_scan_chain)` for incremental-scan performance tests. `pre_scan_chain` is 500 empty filler blocks; `full_chain` extends it by one block paying Alice 42 coins. |
 
 ---
 
 ### 12.2 `tests/test_miner.py`
 
-28 tests across 4 classes.
+26 tests across 4 classes. All tests call public methods only; no test reads internal
+state directly.
 
-#### `TestUtxoInitialize` (5 tests)
+#### `TestMinerInit` (4 tests)
 
-| Test | What it checks |
-|------|----------------|
-| `test_returns_dict` | Return type is `dict` |
-| `test_correct_number_of_utxos` | 2 entries for 2-output genesis |
-| `test_utxo_keys_are_outpoint_tuples` | Keys are `(txid, int)` tuples |
-| `test_utxo_values_correct` | Values and recipients match genesis outputs |
-| `test_genesis_with_single_output` | Works with a single-output genesis |
+| Test | Property verified |
+|------|-------------------|
+| `test_chain_starts_with_genesis` | `len(miner.chain) == 1` after construction |
+| `test_genesis_outputs_are_spendable` | All genesis outputs accepted by `validate_transaction` |
+| `test_nonexistent_output_not_spendable` | Out-of-range output index rejected with `ValueError` |
+| `test_genesis_with_single_output` | Single-output genesis: that output valid, index 1 invalid |
 
-#### `TestUtxoApplyTransaction` (4 tests)
+#### `TestMinerApplyTransaction` (3 tests)
 
-| Test | What it checks |
-|------|----------------|
-| `test_spent_utxo_removed` | Spent outpoint is deleted |
-| `test_new_utxos_added` | New outpoints appear with correct keys |
-| `test_unrelated_utxo_preserved` | Unspent outpoints are not touched |
-| `test_utxo_set_size_after_apply` | Net size change is correct (+1 for 1-in 2-out) |
+All tests verify UTXO state changes through subsequent `validate_transaction` calls.
 
-#### `TestTransactionValidate` (11 tests)
+| Test | Property verified |
+|------|-------------------|
+| `test_spent_input_no_longer_valid` | Consumed outpoint rejected with `ValueError` after apply |
+| `test_new_outputs_are_spendable` | New outputs accepted by `validate_transaction` after apply |
+| `test_unrelated_outputs_still_spendable` | Untouched outputs remain valid after apply |
 
-| Test | What it checks |
-|------|----------------|
-| `test_valid_transaction_passes` | No exception on valid input |
-| `test_duplicate_inputs_rejected` | Check 1: duplicate outpoints → ValueError |
-| `test_nonexistent_utxo_rejected` | Check 2: unknown UTXO → ValueError |
-| `test_bad_signature_rejected` | Check 3: corrupted signature → ValueError |
-| `test_wrong_signer_rejected` | Check 3: valid sig but wrong key → ValueError |
-| `test_money_creation_rejected` | Check 4: output sum > input sum → ValueError |
-| `test_money_destruction_rejected` | Check 4: output sum < input sum → ValueError |
-| `test_aml_output_to_blocklisted_rejected` | Check 5: direct payment to Eve → ValueError |
-| `test_aml_change_to_blocklisted_rejected` | Check 5: change to Eve → ValueError |
-| `test_aml_not_triggered_without_blocklisted_output` | AML allows non-Eve recipient |
-| `test_multi_input_valid` | Two-input transaction with two valid signatures |
+#### `TestMinerValidateTransaction` (11 tests)
 
-#### `TestChainAppendBlock` (8 tests)
+| Test | Property verified |
+|------|-------------------|
+| `test_valid_transaction_passes` | No exception on a fully valid transaction |
+| `test_duplicate_inputs_rejected` | Check 1: duplicate outpoints → `ValueError` |
+| `test_nonexistent_utxo_rejected` | Check 2: unknown UTXO → `ValueError` |
+| `test_bad_signature_rejected` | Check 3: corrupted signature bytes → `ValueError` |
+| `test_wrong_signer_rejected` | Check 3: valid sig but from wrong key → `ValueError` |
+| `test_money_creation_rejected` | Check 4: output sum > input sum → `ValueError` |
+| `test_money_destruction_rejected` | Check 4: output sum < input sum → `ValueError` |
+| `test_aml_output_to_blocklisted_rejected` | Check 5: direct payment to Eve → `ValueError` |
+| `test_aml_change_to_blocklisted_rejected` | Check 5: change output to Eve → `ValueError` |
+| `test_aml_not_triggered_without_blocklisted_output` | Non-Eve recipient passes AML |
+| `test_multi_input_valid` | Two-input tx with two valid signers accepted |
 
-| Test | What it checks |
-|------|----------------|
-| `test_valid_block_appended` | Chain grows by 1 |
-| `test_prev_hash_correct` | New block's `prev_hash` equals `compute_block_hash(chain[-1])` |
-| `test_utxo_set_updated_after_append` | Spent gone, new UTXOs present |
-| `test_invalid_transaction_raises` | ValueError propagates on bad tx |
-| `test_chain_unchanged_on_invalid` | Chain length unchanged on failure |
-| `test_aml_block_rejected` | Payment to blocklisted addr → ValueError |
-| `test_hash_chain_integrity` | Every block's `prev_hash` matches the previous block's hash |
-| `test_double_spend_rejected` | Second spend of same coin → ValueError |
+#### `TestMinerAppendBlock` (8 tests)
+
+| Test | Property verified |
+|------|-------------------|
+| `test_valid_block_appended` | `len(miner.chain)` grows by 1 on valid tx |
+| `test_prev_hash_correct` | New block's `prev_hash` equals `compute_block_hash(prev_block)` |
+| `test_utxo_state_updated_after_append` | Spent input rejected; new output accepted by `validate_transaction` |
+| `test_invalid_transaction_raises` | `ValueError` propagates on invalid tx |
+| `test_chain_unchanged_on_invalid` | `len(miner.chain)` unchanged after failed append |
+| `test_aml_block_rejected` | Payment to blocklisted address → `ValueError` |
+| `test_hash_chain_integrity` | Every block's `prev_hash` equals the hash of the preceding block |
+| `test_double_spend_rejected` | Second spend of the same coin → `ValueError` |
 
 ---
 
 ### 12.3 `tests/test_wallet.py`
 
-39 tests across 4 classes.
+48 tests across 7 classes.
 
 #### `TestWalletCreate` (10 tests)
 
-| Test | What it checks |
-|------|----------------|
-| `test_returns_dict` | Return type is `dict` |
+Calls `Wallet.create("pass").save("pass")` and inspects the returned wallet file dict.
+
+| Test | Property verified |
+|------|-------------------|
+| `test_save_returns_dict` | `save()` return type is `dict` |
 | `test_required_fields_present` | All 6 required fields present |
 | `test_version_is_1` | `version == 1` |
 | `test_kdf_is_scrypt` | `kdf == "scrypt"` |
@@ -906,63 +795,91 @@ so fixture correctness does not depend on the student's implementation.
 | `test_salt_is_hex_string` | Valid hex string |
 | `test_salt_is_16_bytes` | Exactly 16 bytes |
 | `test_nonce_is_12_bytes` | Exactly 12 bytes |
-| `test_two_wallets_have_different_salts` | Fresh randomness each call |
-| `test_two_wallets_have_different_keys` | `keygen()` called each time |
+| `test_two_wallets_have_different_salts` | Fresh randomness on each `save()` call |
+| `test_two_wallets_have_different_keys` | `keygen()` called on each `create()` |
 
-#### `TestWalletOpen` (8 tests)
+#### `TestWalletLoad` (8 tests)
 
-| Test | What it checks |
-|------|----------------|
-| `test_open_correct_passphrase` | Returns dict with `secret_key` and `public_key` |
+| Test | Property verified |
+|------|-------------------|
+| `test_load_correct_passphrase` | Returns `Wallet` with `secret_key` and `public_key` attrs |
 | `test_secret_key_hex_format` | 32 bytes |
 | `test_public_key_hex_format` | 33 bytes |
 | `test_public_key_compressed_prefix` | Starts with `02` or `03` |
 | `test_wrong_passphrase_raises` | Raises `ValueError` on bad passphrase |
-| `test_round_trip_preserves_keys` | Same keys on two opens |
-| `test_empty_passphrase_works` | Empty string is valid passphrase |
-| `test_unicode_passphrase_works` | Unicode passphrase works |
+| `test_round_trip_preserves_keys` | Same keys on two `load()` calls from same file |
+| `test_empty_passphrase_works` | Empty string is a valid passphrase |
+| `test_unicode_passphrase_works` | Unicode passphrase accepted |
 
 #### `TestWalletSave` (3 tests)
 
-| Test | What it checks |
-|------|----------------|
-| `test_save_then_open` | Round-trip: keys preserved after save+open |
-| `test_save_produces_fresh_salt` | New random salt on every call |
-| `test_save_wrong_passphrase_cant_open` | Saved with new pass, old pass rejected |
+| Test | Property verified |
+|------|-------------------|
+| `test_save_then_load` | Round-trip: keys preserved after `save()` + `load()` |
+| `test_save_produces_fresh_salt` | New random salt on every `save()` call |
+| `test_save_wrong_passphrase_cant_open` | File saved with new pass; old pass rejected |
 
 #### `TestWalletScanForCoins` (9 tests)
 
-| Test | What it checks |
-|------|----------------|
+| Test | Property verified |
+|------|-------------------|
 | `test_returns_list` | Return type is `list` |
-| `test_scan_finds_no_coins_for_wrong_key` | Fresh key → empty list |
-| `test_genesis_coins_found_before_spent` | Unspent genesis coin found |
-| `test_spent_coin_not_returned` | Alice's spent coins not in result |
-| `test_bob_has_correct_utxos` | Bob has exactly one UTXO worth 20 |
-| `test_carol_has_two_utxos` | Carol has UTXOs of values 30 and 60 |
-| `test_utxo_dict_has_required_fields` | `txid`, `out_idx`, `value`, `recipient` |
-| `test_utxo_txid_correct` | txid matches `compute_txid` |
-| `test_utxo_out_idx_correct` | Alice at index 0, Bob at index 1 |
+| `test_scan_finds_no_coins_for_wrong_key` | Fresh key with no history → empty list |
+| `test_genesis_coins_found_before_spent` | Unspent genesis coin appears in result |
+| `test_spent_coin_not_returned` | Alice's fully-spent coins absent from result |
+| `test_bob_has_correct_utxos` | Bob has exactly one UTXO worth 20 after `simple_chain` |
+| `test_carol_has_two_utxos` | Carol has UTXOs of values 30 and 60 after `simple_chain` |
+| `test_utxo_dict_has_required_fields` | Each UTXO dict has `txid`, `out_idx`, `value`, `recipient` |
+| `test_utxo_txid_correct` | `txid` field matches `compute_txid` of the creating transaction |
+| `test_utxo_out_idx_correct` | `out_idx` is 0 for Alice's genesis coin, 1 for Bob's |
 
-#### `TestWalletClassifyByTaint` (9 tests)
+#### `TestWalletClassifyByTaint` (10 tests)
 
-| Test | What it checks |
-|------|----------------|
-| `test_returns_tainted_and_untainted_keys` | Dict has both keys |
-| `test_untainted_coins_from_clean_genesis` | Empty blocklist → all untainted |
-| `test_all_clean_with_empty_blocklist` | AML chain + empty blocklist → no taint |
-| `test_bob_has_one_tainted_one_untainted` | Bob: 40 untainted, 25 tainted |
-| `test_carol_coin_is_tainted` | Carol's 25 is tainted (via Eve) |
-| `test_dave_coin_is_untainted` | Dave's 60 is untainted (via Alice) |
-| `test_empty_owned_utxos` | Empty input → empty output |
-| `test_all_utxos_classified` | Every UTXO in exactly one list |
-| `test_direct_blocklisted_recipient_is_tainted` | Indirect taint trace confirmed |
+All tests call `wallet.scan_for_coins(chain)` first, then `wallet.classify_coins_by_taint(chain, blocklist)`.
+
+| Test | Property verified |
+|------|-------------------|
+| `test_returns_tainted_and_untainted_keys` | Return dict has both `"tainted"` and `"untainted"` keys |
+| `test_untainted_coins_from_clean_genesis` | No blocklisted ancestor → all untainted |
+| `test_all_clean_with_empty_blocklist` | Empty blocklist → no tainted coins |
+| `test_bob_has_one_tainted_one_untainted` | Bob: value-40 untainted, value-25 tainted (via Dave→Eve) |
+| `test_carol_coin_is_tainted` | Carol's value-25 is tainted (traces to Eve's genesis output) |
+| `test_dave_coin_is_untainted` | Dave's value-60 is untainted (traces to Alice) |
+| `test_empty_owned_utxos` | Wallet with no coins → both lists empty |
+| `test_all_utxos_classified` | Every owned UTXO appears in exactly one output list |
+| `test_direct_blocklisted_recipient_is_tainted` | Indirect ancestry through Eve correctly propagates taint |
+| `test_second_call_same_blocklist_no_recompute` | Two calls with same blocklist return same counts |
+
+#### `TestWalletHeadTracking` (5 tests)
+
+| Test | Property verified |
+|------|-------------------|
+| `test_head_is_none_on_new_wallet` | Freshly constructed wallet has `head is None` |
+| `test_head_updated_after_scan` | `wallet.head` equals `compute_block_hash(chain[-1])` after scan |
+| `test_incremental_scan_correct_results` | Scanning in two steps yields the same UTXOs as one full scan |
+| `test_missing_head_raises_value_error` | `ValueError` raised if saved head is not found in chain |
+| `test_incremental_scan_significantly_faster` | Incremental scan of 1 new block is ≥10× faster than full scan of 501-block chain, demonstrating O(diff) head search |
+
+#### `TestWalletTaintEfficiency` (3 tests)
+
+Each test appends 500 empty filler blocks to make the naive approach's tx_map build
+measurable, then asserts the incremental wallet is at least 10× faster than a fresh
+wallet that must classify from scratch. All three tests probe the property that **when
+no coins have `unknown` taint status, no chain traversal is performed at all**.
+
+| Test | Scenario that produces zero unknowns | Rule exercised |
+|------|--------------------------------------|----------------|
+| `test_idempotent_call_skips_chain_traversal` | Same blocklist as last call → empty diff | none (no diff) |
+| `test_removing_irrelevant_address_skips_chain_traversal` | Removed address was never a culprit for any owned coin (all coins untainted) | Rule 1 no-op |
+| `test_adding_address_skips_traversal_when_all_coins_tainted` | New address added, but all owned coins are already tainted — Rule 2 only demotes untainted coins | Rule 2 no-op |
 
 ---
 
 ### 12.4 `tests/test_dos.py`
 
-9 tests verifying that the UTXO set is not vulnerable to algorithmic complexity attacks.
+9 tests verifying that the UTXO set implementation is not vulnerable to algorithmic
+complexity attacks. These tests call `apply_transaction` and `validate_transaction`
+through the normal API and do not assume any particular internal data structure.
 
 #### Key parameter
 
@@ -970,29 +887,112 @@ so fixture correctness does not depend on the student's implementation.
 LARGE_N = 5_000  # UTXOs in the bulk test set
 ```
 
-#### `_build_large_utxo_set(n)`
-
-Helper that creates a UTXO set with exactly `n` entries using a single genesis
-transaction with `n` outputs. Uses one `keygen()` call and one `compute_txid()` call —
-all EC overhead is outside the timed region.
-
 #### Tests
 
-| Test | What it checks |
-|------|----------------|
-| `test_bulk_insertion_time` | Building 5000 UTXOs completes in < 2s |
-| `test_single_lookup_in_large_set` | Single lookup in 5000-entry set < 10ms |
-| `test_missing_lookup_fast` | Negative lookup also < 10ms |
-| `test_bulk_deletion_time` | Deleting 2500 UTXOs completes in < 2s |
-| `test_utxo_correctness_under_load` | All 200 inserted outpoints found; fake key absent |
-| `test_no_phantom_entries_after_apply` | Spent gone, new present, count correct |
-| `test_validate_lookup_scales[100]` | `transaction_validate` lookup < 100ms on 100-entry set |
+| Test | Property verified |
+|------|-------------------|
+| `test_bulk_insertion_time` | Building 5 000 UTXOs completes in < 2 s |
+| `test_single_lookup_in_large_set` | Single validation lookup in 5 000-entry set < 10 ms |
+| `test_missing_lookup_fast` | Negative (miss) lookup also < 10 ms |
+| `test_bulk_deletion_time` | Deleting 2 500 UTXOs completes in < 2 s |
+| `test_utxo_correctness_under_load` | All 200 inserted outpoints accepted; fake key rejected |
+| `test_no_phantom_entries_after_apply` | Spent outpoints rejected; new outpoints accepted; count correct |
+| `test_validate_lookup_scales[100]` | `validate_transaction` completes in < 100 ms on a 100-entry set |
 | `test_validate_lookup_scales[500]` | Same on 500-entry set |
-| `test_validate_lookup_scales[1000]` | Same on 1000-entry set |
+| `test_validate_lookup_scales[1000]` | Same on 1 000-entry set |
 
-An O(n) per-lookup implementation (e.g., a Python list of tuples searched linearly)
-will fail `test_bulk_insertion_time` and `test_single_lookup_in_large_set` for
-`LARGE_N ≥ 1000`.
+An O(n) per-lookup implementation (e.g., a Python list searched linearly) will fail
+`test_bulk_insertion_time` and `test_single_lookup_in_large_set` for `LARGE_N ≥ 1000`.
+
+---
+
+### 12.5 `tests/test_micro.py`
+
+**Given to students.** 43 self-contained tests across 7 classes. Every test builds its
+own chain inline — no shared fixtures, no timing thresholds. Students run this file
+against their own `wallet.py` / `miner.py` before submission.
+
+The import block at the top of the file points at the student submission:
+
+```python
+from wallet import Wallet
+from miner  import Miner
+```
+
+#### `TestWalletCreateSaveLoad` (10 tests)
+
+| Test | Property verified |
+|------|-------------------|
+| `test_create_returns_wallet_instance` | `Wallet.create()` returns a `Wallet` |
+| `test_wallet_has_public_key_attribute` | `public_key` attribute exists |
+| `test_public_key_is_33_bytes_hex` | Valid hex, exactly 33 bytes |
+| `test_two_wallets_have_different_keys` | Each `create()` generates a fresh keypair |
+| `test_save_returns_dict_with_required_fields` | All 6 required wallet-file fields present |
+| `test_save_uses_scrypt_kdf` | `kdf == "scrypt"` and correct `kdf_params` |
+| `test_load_correct_passphrase_returns_wallet` | Returns `Wallet` with `secret_key` and `public_key` |
+| `test_load_wrong_passphrase_raises` | Wrong passphrase raises an exception |
+| `test_round_trip_preserves_keys` | Keys survive `save()` → `load()` round-trip |
+| `test_save_produces_fresh_salt_each_call` | Two `save()` calls produce different salts |
+
+#### `TestWalletScanForCoins` (9 tests)
+
+| Test | Property verified |
+|------|-------------------|
+| `test_returns_list` | Return type is `list` |
+| `test_finds_coin_paid_to_wallet` | Single coinbase output returned with correct value |
+| `test_utxo_has_required_fields` | Each UTXO has `txid`, `out_idx`, `value`, `recipient` |
+| `test_utxo_txid_and_out_idx_are_correct` | `txid` matches `compute_txid`; `out_idx` matches output position |
+| `test_no_coins_found_for_unrelated_key` | Key not in chain → empty list |
+| `test_spent_coin_not_returned` | Consumed output absent; recipient's new coin present |
+| `test_head_is_none_before_scan` | `wallet.head is None` on construction |
+| `test_head_updated_after_scan` | `wallet.head` equals `compute_block_hash(chain[-1])` |
+| `test_incremental_scan_gives_same_result_as_full_scan` | Two-step scan yields same UTXO set as one-pass scan |
+
+#### `TestWalletClassifyByTaint` (7 tests)
+
+All tests call `wallet.scan_for_coins(chain)` first.
+
+| Test | Property verified |
+|------|-------------------|
+| `test_returns_tainted_and_untainted_keys` | Return dict contains `"tainted"` and `"untainted"` |
+| `test_empty_blocklist_means_no_taint` | Empty blocklist → all coins untainted |
+| `test_all_coins_classified` | `len(tainted) + len(untainted) == len(owned)` |
+| `test_coin_from_clean_source_is_untainted` | Coin with clean ancestry → untainted |
+| `test_coin_from_blocklisted_source_is_tainted` | Coin forwarded directly from blocklisted address → tainted |
+| `test_taint_propagates_through_multiple_hops` | Taint follows the coin through two intermediate wallets |
+| `test_no_false_positives_for_wallet_with_no_coins` | Wallet with no coins → both lists empty |
+
+#### `TestMinerConstruction` (3 tests)
+
+| Test | Property verified |
+|------|-------------------|
+| `test_chain_has_one_block_after_construction` | `len(miner.chain) == 1` |
+| `test_genesis_output_is_spendable` | Genesis output accepted by `validate_transaction` |
+| `test_nonexistent_output_is_not_spendable` | Out-of-range index rejected with `ValueError` |
+
+#### `TestMinerValidateTransaction` (8 tests)
+
+| Test | Property verified |
+|------|-------------------|
+| `test_valid_transaction_passes` | No exception on a fully correct transaction |
+| `test_nonexistent_utxo_rejected` | Unknown `prev_txid` → `ValueError` |
+| `test_bad_signature_rejected` | Corrupted signature bytes → `ValueError` |
+| `test_wrong_signer_rejected` | Valid signature but from the wrong key → `ValueError` |
+| `test_output_value_exceeds_input_raises` | Outputs > inputs → `ValueError` |
+| `test_output_value_below_input_raises` | Outputs < inputs → `ValueError` |
+| `test_aml_output_to_blocklisted_address_rejected` | Output to blocklisted address → `ValueError` |
+| `test_duplicate_inputs_rejected` | Same UTXO referenced twice → `ValueError` |
+
+#### `TestMinerAppendBlock` (6 tests)
+
+| Test | Property verified |
+|------|-------------------|
+| `test_chain_grows_by_one_on_valid_tx` | `len(miner.chain)` increases by 1 |
+| `test_new_block_prev_hash_correct` | `chain[-1]["prev_hash"] == compute_block_hash(prev_block)` |
+| `test_spent_input_no_longer_spendable_after_append` | Consumed UTXO rejected with `ValueError` |
+| `test_new_output_spendable_after_append` | Newly created output accepted by `validate_transaction` |
+| `test_invalid_tx_does_not_mutate_chain` | Failed append leaves `len(miner.chain)` unchanged |
+| `test_double_spend_rejected` | Second spend of same coin in a subsequent block → `ValueError` |
 
 ---
 
@@ -1048,7 +1048,6 @@ craft `txid` strings that all collide into the same hash bucket. This prevents t
 classic hash-flooding attack that degrades `dict` operations from O(1) to O(n).
 
 The reference solution uses a plain `dict` with tuple keys `(txid: str, out_idx: int)`.
-
 Students who implement a custom hash map with a fixed hash function, or who use a list
 with linear search, will fail the timing tests in `test_dos.py`.
 
@@ -1058,7 +1057,7 @@ with linear search, will fail the timing tests in `test_dos.py`.
 
 ### Grading workflow
 
-1. Drop student `wallet.py` and `miner.py` into the project root (replacing the stubs).
+1. Drop student `wallet.py` and `miner.py` into the project root (replacing the skeletons).
 2. Run `PYTHONPATH=. .venv/bin/pytest tests/ -v --tb=short`.
 3. Count passing tests per class for partial credit.
 
@@ -1067,12 +1066,25 @@ with linear search, will fail the timing tests in `test_dos.py`.
 Each test file has a clearly marked import block at the top:
 
 ```python
-# To test student submission (default):
-from miner import utxo_initialize, utxo_apply_transaction, ...
+# To test student submission:
+from miner import Miner
 
 # To test reference solution:
-from solutions.miner import utxo_initialize, utxo_apply_transaction, ...
+from solutions.miner import Miner
 ```
+
+Same pattern for `test_wallet.py` (`Wallet` instead of `Miner`).
+
+### Design decisions students must make and justify
+
+The student stubs explicitly leave these choices open:
+
+| Component | Decision | Guidance hint in stub |
+|-----------|----------|-----------------------|
+| `Miner` | Data structure for UTXO set | Must be DoS-safe; brief comment required |
+| `Wallet` | How to store and key owned UTXOs | None — entirely student's choice |
+| `Wallet` | How to cache taint status across calls | None — students must reason about efficiency |
+| `Wallet` | How to detect blocklist changes between calls | None — students must reason about correctness |
 
 ### What students may NOT import
 
@@ -1083,6 +1095,20 @@ Students may only use:
 
 They may **not** add third-party packages.
 
+### Common student mistakes to look for
+
+| Mistake | Which test catches it |
+|---------|----------------------|
+| Forgetting to remove spent UTXOs during scanning | `test_spent_coin_not_returned` |
+| Taint tracing only one level back | `test_carol_coin_is_tainted` (two hops via Eve→Carol→coin) |
+| Not checking for duplicate inputs | `test_duplicate_inputs_rejected` |
+| Signing with SHA-256 before calling `sign()` (double-hashing) | `test_valid_transaction_passes` |
+| Scanning the full chain on every `scan_for_coins` call | `test_incremental_scan_significantly_faster` |
+| Re-classifying all coins on every `classify_coins_by_taint` call | All three `TestWalletTaintEfficiency` tests |
+| Not re-randomising the salt in `wallet.save()` | `test_save_produces_fresh_salt` |
+| Catching `ValueError` in `append_block` instead of re-raising | `test_invalid_transaction_raises` |
+| Using a list for the UTXO set (O(n) lookup) | `test_bulk_insertion_time`, `test_single_lookup_in_large_set` |
+
 ### Security notes for instructors
 
 - `chains/test_keys.json` contains raw private keys. Do not commit it to a public
@@ -1092,16 +1118,3 @@ They may **not** add third-party packages.
   cryptographic primitives.
 - The test suite deliberately uses short key-derivation parameters (scrypt n=16384)
   for fast testing. In production, n ≥ 2²⁰ would be more appropriate.
-
-### Common student mistakes to look for
-
-| Mistake | Which test catches it |
-|---------|----------------------|
-| Forgetting to remove spent UTXOs during scanning | `test_spent_coin_not_returned` |
-| Taint tracing only one level back | `test_carol_coin_is_tainted` (two hops) |
-| Not checking for duplicate inputs | `test_duplicate_inputs_rejected` |
-| Signing with SHA-256 before calling `sign()` (double-hashing) | `test_valid_transaction_passes` |
-| Using a fresh `visited` set per top-level call but sharing across recursion | `test_bob_has_one_tainted_one_untainted` |
-| Using a list for the UTXO set | `test_bulk_insertion_time`, `test_single_lookup_in_large_set` |
-| Not re-randomising the salt on `wallet_save` | `test_save_produces_fresh_salt` |
-| Catching `ValueError` in `chain_append_block` instead of re-raising | `test_invalid_transaction_raises` |

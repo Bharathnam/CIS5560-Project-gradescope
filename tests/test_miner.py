@@ -6,142 +6,138 @@ For grading, swap the import to solutions.miner to verify the reference solution
 or keep it as-is to run against student submissions.
 """
 
-import copy
 import pytest
 
-from crypto_utils import keygen, sign
+from crypto_utils import sign
 from chain_utils import compute_txid, compute_block_hash, compute_signing_bytes
 
 # ---------------------------------------------------------------------------
 # Toggle between student submission and reference solution:
 # ---------------------------------------------------------------------------
-# from miner import (
-#     utxo_initialize,
-#     utxo_apply_transaction,
-#     transaction_validate,
-#     chain_append_block,
-# )
+# from miner import Miner
 
-from solutions.miner import (
-    utxo_initialize,
-    utxo_apply_transaction,
-    transaction_validate,
-    chain_append_block,
-)
+from solutions.miner import Miner
 
 from tests.conftest import _make_signed_tx
 
 
 # ===========================================================================
-# utxo_initialize
+# Miner.__init__ (UTXO set initialization)
 # ===========================================================================
 
-class TestUtxoInitialize:
-    def test_returns_dict(self, genesis_block):
-        utxo_set = utxo_initialize(genesis_block)
-        assert isinstance(utxo_set, dict)
+class TestMinerInit:
+    def test_chain_starts_with_genesis(self, genesis_block):
+        """After construction the chain contains exactly the genesis block."""
+        miner = Miner(genesis_block)
+        assert len(miner.chain) == 1
 
-    def test_correct_number_of_utxos(self, genesis_block):
-        utxo_set = utxo_initialize(genesis_block)
-        assert len(utxo_set) == 2
+    def test_genesis_outputs_are_spendable(self, genesis_block, keys):
+        """Both outputs from the genesis block can immediately be used as inputs."""
+        alice_sk = keys["alice"][0]
+        bob_sk   = keys["bob"][0]
+        carol_pk = keys["carol"][1]
+        miner = Miner(genesis_block)
+        g_txid = compute_txid(genesis_block["transaction"])
 
-    def test_utxo_keys_are_outpoint_tuples(self, genesis_block):
-        utxo_set = utxo_initialize(genesis_block)
-        txid = compute_txid(genesis_block["transaction"])
-        assert (txid, 0) in utxo_set
-        assert (txid, 1) in utxo_set
+        tx_a = _make_signed_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": carol_pk}])
+        miner.validate_transaction(tx_a, set())  # should not raise
 
-    def test_utxo_values_correct(self, genesis_block, keys):
-        utxo_set = utxo_initialize(genesis_block)
-        txid = compute_txid(genesis_block["transaction"])
-        assert utxo_set[(txid, 0)]["value"] == 100
-        assert utxo_set[(txid, 0)]["recipient"] == keys["alice"][1]
-        assert utxo_set[(txid, 1)]["value"] == 50
-        assert utxo_set[(txid, 1)]["recipient"] == keys["bob"][1]
+        tx_b = _make_signed_tx([(g_txid, 1, bob_sk)], [{"value": 50, "recipient": carol_pk}])
+        miner.validate_transaction(tx_b, set())  # should not raise
+
+    def test_nonexistent_output_not_spendable(self, genesis_block, keys):
+        """An output index that does not exist in the genesis block is not spendable."""
+        alice_sk = keys["alice"][0]
+        carol_pk = keys["carol"][1]
+        miner = Miner(genesis_block)
+        g_txid = compute_txid(genesis_block["transaction"])
+
+        tx = _make_signed_tx([(g_txid, 2, alice_sk)], [{"value": 100, "recipient": carol_pk}])
+        with pytest.raises(ValueError):
+            miner.validate_transaction(tx, set())
 
     def test_genesis_with_single_output(self, keys):
-        alice_pk = keys["alice"][1]
+        """A genesis block with one output makes exactly that output spendable."""
+        alice_sk, alice_pk = keys["alice"]
+        bob_pk = keys["bob"][1]
         block = {"prev_hash": None, "transaction": {
             "inputs": [],
             "outputs": [{"value": 999, "recipient": alice_pk}],
         }}
-        utxo_set = utxo_initialize(block)
-        assert len(utxo_set) == 1
+        miner = Miner(block)
         txid = compute_txid(block["transaction"])
-        assert utxo_set[(txid, 0)]["value"] == 999
+
+        tx = _make_signed_tx([(txid, 0, alice_sk)], [{"value": 999, "recipient": bob_pk}])
+        miner.validate_transaction(tx, set())  # should not raise
+
+        tx2 = _make_signed_tx([(txid, 1, alice_sk)], [{"value": 999, "recipient": bob_pk}])
+        with pytest.raises(ValueError):
+            miner.validate_transaction(tx2, set())
 
 
 # ===========================================================================
-# utxo_apply_transaction
+# Miner.apply_transaction
 # ===========================================================================
 
-class TestUtxoApplyTransaction:
-    def test_spent_utxo_removed(self, genesis_block, keys):
-        alice_sk, alice_pk = keys["alice"]
-        bob_pk = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
+class TestMinerApplyTransaction:
+    def test_spent_input_no_longer_valid(self, genesis_block, keys):
+        """After apply_transaction, the consumed input cannot be spent again."""
+        alice_sk = keys["alice"][0]
+        bob_pk   = keys["bob"][1]
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
-        tx = _make_signed_tx(
-            [(g_txid, 0, alice_sk)],
-            [{"value": 100, "recipient": bob_pk}],
-        )
-        utxo_apply_transaction(utxo_set, tx)
-        assert (g_txid, 0) not in utxo_set
+        tx = _make_signed_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": bob_pk}])
+        miner.apply_transaction(tx)
 
-    def test_new_utxos_added(self, genesis_block, keys):
+        tx2 = _make_signed_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": bob_pk}])
+        with pytest.raises(ValueError):
+            miner.validate_transaction(tx2, set())
+
+    def test_new_outputs_are_spendable(self, genesis_block, keys):
+        """After apply_transaction, the new outputs can be used as inputs."""
         alice_sk, alice_pk = keys["alice"]
         bob_pk = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
         tx = _make_signed_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 60, "recipient": alice_pk}, {"value": 40, "recipient": bob_pk}],
         )
-        utxo_apply_transaction(utxo_set, tx)
+        miner.apply_transaction(tx)
         new_txid = compute_txid(tx)
-        assert (new_txid, 0) in utxo_set
-        assert (new_txid, 1) in utxo_set
 
-    def test_unrelated_utxo_preserved(self, genesis_block, keys):
+        # Both new outputs should now be valid inputs.
+        tx2 = _make_signed_tx([(new_txid, 0, alice_sk)], [{"value": 60, "recipient": bob_pk}])
+        miner.validate_transaction(tx2, set())  # should not raise
+
+    def test_unrelated_outputs_still_spendable(self, genesis_block, keys):
+        """After apply_transaction, outputs not consumed by that tx remain valid."""
         alice_sk = keys["alice"][0]
-        bob_pk   = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
-        g_txid = compute_txid(genesis_block["transaction"])
-
-        tx = _make_signed_tx(
-            [(g_txid, 0, alice_sk)],
-            [{"value": 100, "recipient": bob_pk}],
-        )
-        utxo_apply_transaction(utxo_set, tx)
-        # Bob's genesis output (index 1) should still be there.
-        assert (g_txid, 1) in utxo_set
-
-    def test_utxo_set_size_after_apply(self, genesis_block, keys):
-        alice_sk = keys["alice"][0]
+        bob_sk, bob_pk = keys["bob"]
         carol_pk = keys["carol"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
-        # Spend 1 input, create 2 outputs → net change: +1
-        tx = _make_signed_tx(
-            [(g_txid, 0, alice_sk)],
-            [{"value": 70, "recipient": carol_pk}, {"value": 30, "recipient": carol_pk}],
-        )
-        utxo_apply_transaction(utxo_set, tx)
-        assert len(utxo_set) == 3  # was 2, removed 1, added 2
+        # Spend only Alice's output (index 0).
+        tx = _make_signed_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": bob_pk}])
+        miner.apply_transaction(tx)
+
+        # Bob's genesis output (index 1) should still be spendable.
+        tx2 = _make_signed_tx([(g_txid, 1, bob_sk)], [{"value": 50, "recipient": carol_pk}])
+        miner.validate_transaction(tx2, set())  # should not raise
 
 
 # ===========================================================================
-# transaction_validate
+# Miner.validate_transaction
 # ===========================================================================
 
-class TestTransactionValidate:
+class TestMinerValidateTransaction:
     def test_valid_transaction_passes(self, genesis_block, keys):
-        alice_sk, alice_pk = keys["alice"]
+        alice_sk, _ = keys["alice"]
         bob_pk = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
         tx = _make_signed_tx(
@@ -149,17 +145,14 @@ class TestTransactionValidate:
             [{"value": 100, "recipient": bob_pk}],
         )
         # Should not raise.
-        transaction_validate(tx, utxo_set, set())
+        miner.validate_transaction(tx, set())
 
     def test_duplicate_inputs_rejected(self, genesis_block, keys):
-        alice_sk = keys["alice"][0]
-        bob_pk   = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        bob_pk = keys["bob"][1]
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
         # Build tx with same input twice but matching output sum.
-        # (We can't actually have valid sigs for the duplicate, but
-        #  the duplicate check should fire before signature verification.)
         tx = {
             "inputs": [
                 {"prev_txid": g_txid, "prev_out_idx": 0, "signature": "aa"},
@@ -168,12 +161,12 @@ class TestTransactionValidate:
             "outputs": [{"value": 200, "recipient": bob_pk}],
         }
         with pytest.raises(ValueError, match=r"(?i)duplic"):
-            transaction_validate(tx, utxo_set, set())
+            miner.validate_transaction(tx, set())
 
     def test_nonexistent_utxo_rejected(self, genesis_block, keys):
         alice_sk = keys["alice"][0]
         bob_pk   = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
 
         fake_txid = "a" * 64
         tx = _make_signed_tx(
@@ -181,12 +174,12 @@ class TestTransactionValidate:
             [{"value": 100, "recipient": bob_pk}],
         )
         with pytest.raises(ValueError):
-            transaction_validate(tx, utxo_set, set())
+            miner.validate_transaction(tx, set())
 
     def test_bad_signature_rejected(self, genesis_block, keys):
         alice_sk = keys["alice"][0]
         bob_pk   = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
         tx = _make_signed_tx(
@@ -196,13 +189,13 @@ class TestTransactionValidate:
         # Corrupt the signature.
         tx["inputs"][0]["signature"] = "deadbeef" * 16
         with pytest.raises(ValueError):
-            transaction_validate(tx, utxo_set, set())
+            miner.validate_transaction(tx, set())
 
     def test_wrong_signer_rejected(self, genesis_block, keys):
         """Bob tries to spend Alice's coin."""
-        bob_sk, bob_pk = keys["bob"]
-        alice_pk       = keys["alice"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        bob_sk, _ = keys["bob"]
+        alice_pk  = keys["alice"][1]
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
         # Alice's coin is at index 0; sign with Bob's key.
@@ -211,20 +204,15 @@ class TestTransactionValidate:
             [{"value": 100, "recipient": alice_pk}],
         )
         with pytest.raises(ValueError):
-            transaction_validate(tx, utxo_set, set())
+            miner.validate_transaction(tx, set())
 
     def test_money_creation_rejected(self, genesis_block, keys):
         alice_sk = keys["alice"][0]
         bob_pk   = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
         # Input value is 100 but we try to output 101.
-        tx = {
-            "inputs": [],
-            "outputs": [],
-        }
-        # Build manually to bypass _make_signed_tx value conservation.
         tx = {
             "inputs": [
                 {"prev_txid": g_txid, "prev_out_idx": 0, "signature": None}
@@ -234,12 +222,12 @@ class TestTransactionValidate:
         signing_bytes = compute_signing_bytes(tx)
         tx["inputs"][0]["signature"] = sign(alice_sk, signing_bytes)
         with pytest.raises(ValueError):
-            transaction_validate(tx, utxo_set, set())
+            miner.validate_transaction(tx, set())
 
     def test_money_destruction_rejected(self, genesis_block, keys):
         alice_sk = keys["alice"][0]
         bob_pk   = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
         tx = {
@@ -249,28 +237,27 @@ class TestTransactionValidate:
         signing_bytes = compute_signing_bytes(tx)
         tx["inputs"][0]["signature"] = sign(alice_sk, signing_bytes)
         with pytest.raises(ValueError):
-            transaction_validate(tx, utxo_set, set())
+            miner.validate_transaction(tx, set())
 
     def test_aml_output_to_blocklisted_rejected(self, genesis_block, keys, blocklist_set):
         alice_sk = keys["alice"][0]
         eve_pk   = keys["eve"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
-        # Try to pay directly to blocklisted Eve.
         tx = _make_signed_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": eve_pk}],
         )
         with pytest.raises(ValueError, match=r"(?i)aml|blocklist"):
-            transaction_validate(tx, utxo_set, blocklist_set)
+            miner.validate_transaction(tx, blocklist_set)
 
     def test_aml_change_to_blocklisted_rejected(self, genesis_block, keys, blocklist_set):
         """Change output going to a blocklisted address should also be rejected."""
         alice_sk = keys["alice"][0]
         bob_pk   = keys["bob"][1]
         eve_pk   = keys["eve"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
         tx = _make_signed_tx(
@@ -278,7 +265,7 @@ class TestTransactionValidate:
             [{"value": 60, "recipient": bob_pk}, {"value": 40, "recipient": eve_pk}],
         )
         with pytest.raises(ValueError, match=r"(?i)aml|blocklist"):
-            transaction_validate(tx, utxo_set, blocklist_set)
+            miner.validate_transaction(tx, blocklist_set)
 
     def test_aml_not_triggered_without_blocklisted_output(
         self, genesis_block, keys, blocklist_set
@@ -286,7 +273,7 @@ class TestTransactionValidate:
         """A transaction that doesn't pay Eve should pass AML even if Eve is blocklisted."""
         alice_sk = keys["alice"][0]
         bob_pk   = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
         tx = _make_signed_tx(
@@ -294,14 +281,14 @@ class TestTransactionValidate:
             [{"value": 100, "recipient": bob_pk}],
         )
         # Should not raise.
-        transaction_validate(tx, utxo_set, blocklist_set)
+        miner.validate_transaction(tx, blocklist_set)
 
     def test_multi_input_valid(self, genesis_block, keys):
         """A transaction with two inputs from different owners is valid if both sign."""
-        alice_sk, alice_pk = keys["alice"]
-        bob_sk,   bob_pk   = keys["bob"]
-        carol_pk           = keys["carol"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        alice_sk, _ = keys["alice"]
+        bob_sk,   _ = keys["bob"]
+        carol_pk    = keys["carol"][1]
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
 
         # Alice (100) + Bob (50) → Carol (150)
@@ -316,68 +303,69 @@ class TestTransactionValidate:
         tx["inputs"][0]["signature"] = sign(alice_sk, signing_bytes)
         tx["inputs"][1]["signature"] = sign(bob_sk, signing_bytes)
         # Should not raise.
-        transaction_validate(tx, utxo_set, set())
+        miner.validate_transaction(tx, set())
 
 
 # ===========================================================================
-# chain_append_block
+# Miner.append_block
 # ===========================================================================
 
-class TestChainAppendBlock:
+class TestMinerAppendBlock:
     def test_valid_block_appended(self, genesis_block, keys):
         alice_sk = keys["alice"][0]
         bob_pk   = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
-        chain = [genesis_block]
 
         tx = _make_signed_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
-        chain, utxo_set = chain_append_block(chain, utxo_set, tx)
-        assert len(chain) == 2
-        assert chain[-1]["transaction"] is tx
+        miner.append_block(tx)
+        assert len(miner.chain) == 2
 
     def test_prev_hash_correct(self, genesis_block, keys):
         alice_sk = keys["alice"][0]
         bob_pk   = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
-        chain = [genesis_block]
 
         tx = _make_signed_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
-        chain, _ = chain_append_block(chain, utxo_set, tx)
+        miner.append_block(tx)
         expected_prev_hash = compute_block_hash(genesis_block)
-        assert chain[1]["prev_hash"] == expected_prev_hash
+        assert miner.chain[1]["prev_hash"] == expected_prev_hash
 
-    def test_utxo_set_updated_after_append(self, genesis_block, keys):
+    def test_utxo_state_updated_after_append(self, genesis_block, keys):
+        """After append_block, spent inputs are gone and new outputs are spendable."""
         alice_sk, alice_pk = keys["alice"]
-        bob_pk = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        bob_sk, bob_pk = keys["bob"]
+        carol_pk = keys["carol"][1]
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
-        chain = [genesis_block]
 
         tx = _make_signed_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 40, "recipient": bob_pk}, {"value": 60, "recipient": alice_pk}],
         )
-        chain, utxo_set = chain_append_block(chain, utxo_set, tx)
-        # Old outpoint gone.
-        assert (g_txid, 0) not in utxo_set
-        # New outpoints present.
+        miner.append_block(tx)
         new_txid = compute_txid(tx)
-        assert (new_txid, 0) in utxo_set
-        assert (new_txid, 1) in utxo_set
+
+        # The spent input can no longer be used.
+        tx_spend_old = _make_signed_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": carol_pk}])
+        with pytest.raises(ValueError):
+            miner.validate_transaction(tx_spend_old, set())
+
+        # Both new outputs are now spendable.
+        tx_spend_new0 = _make_signed_tx([(new_txid, 0, bob_sk)], [{"value": 40, "recipient": carol_pk}])
+        miner.validate_transaction(tx_spend_new0, set())  # should not raise
 
     def test_invalid_transaction_raises(self, genesis_block, keys):
         alice_sk = keys["alice"][0]
         bob_pk   = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
-        chain = [genesis_block]
+        miner = Miner(genesis_block)
 
         fake_txid = "b" * 64
         tx = _make_signed_tx(
@@ -385,15 +373,14 @@ class TestChainAppendBlock:
             [{"value": 100, "recipient": bob_pk}],
         )
         with pytest.raises(ValueError):
-            chain_append_block(chain, utxo_set, tx)
+            miner.append_block(tx)
 
     def test_chain_unchanged_on_invalid(self, genesis_block, keys):
         """Chain must not be mutated when the transaction is invalid."""
         alice_sk = keys["alice"][0]
         bob_pk   = keys["bob"][1]
-        utxo_set = utxo_initialize(genesis_block)
-        chain = [genesis_block]
-        original_len = len(chain)
+        miner = Miner(genesis_block)
+        original_len = len(miner.chain)
 
         fake_txid = "c" * 64
         tx = _make_signed_tx(
@@ -401,24 +388,23 @@ class TestChainAppendBlock:
             [{"value": 100, "recipient": bob_pk}],
         )
         try:
-            chain_append_block(chain, utxo_set, tx)
+            miner.append_block(tx)
         except ValueError:
             pass
-        assert len(chain) == original_len
+        assert len(miner.chain) == original_len
 
     def test_aml_block_rejected(self, genesis_block, keys, blocklist_set):
         alice_sk = keys["alice"][0]
         eve_pk   = keys["eve"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
-        chain = [genesis_block]
 
         tx = _make_signed_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": eve_pk}],
         )
         with pytest.raises(ValueError, match=r"(?i)aml|blocklist"):
-            chain_append_block(chain, utxo_set, tx, blocklist=blocklist_set)
+            miner.append_block(tx, blocklist=blocklist_set)
 
     def test_hash_chain_integrity(self, simple_chain):
         """Every block's prev_hash must equal the hash of the preceding block."""
@@ -433,16 +419,15 @@ class TestChainAppendBlock:
         alice_sk = keys["alice"][0]
         bob_pk   = keys["bob"][1]
         carol_pk = keys["carol"][1]
-        utxo_set = utxo_initialize(genesis_block)
+        miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block["transaction"])
-        chain = [genesis_block]
 
         # First spend: valid.
         tx1 = _make_signed_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
-        chain_append_block(chain, utxo_set, tx1)
+        miner.append_block(tx1)
 
         # Second spend of the same coin: must be rejected.
         tx2 = _make_signed_tx(
@@ -450,4 +435,4 @@ class TestChainAppendBlock:
             [{"value": 100, "recipient": carol_pk}],
         )
         with pytest.raises(ValueError):
-            chain_append_block(chain, utxo_set, tx2)
+            miner.append_block(tx2)
