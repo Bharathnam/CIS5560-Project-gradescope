@@ -123,7 +123,7 @@ The `Miner` class maintains the blockchain and a set of unspent outputs. It vali
 
 #### `__init__(genesis_block)`
 
-Initialise the miner from a genesis block. After construction, `self.chain` must be a list containing exactly the genesis block. The genesis transaction's outputs must immediately be available as spendable UTXOs.
+Initialize the miner from a genesis block. After construction, `self.chain` must be a list containing exactly the genesis block. The genesis transaction's outputs must immediately be available as spendable UTXOs.
 
 You must choose a data structure to track unspent outputs. Include a short comment in your code explaining what you chose and why it is appropriate. Consider what operations this data structure needs to support efficiently.
 
