@@ -216,7 +216,7 @@ A coin is tainted if any output in its ancestry — found by recursively followi
 
 ## 6. Micro-Test Suite
 
-`tests/test_micro.py` is provided for your use. It contains 43 self-contained tests that cover the core behaviour of both `Miner` and `Wallet`.
+`tests/test_micro.py` is provided for your use. It contains 43 self-contained tests that cover the core behavior of both `Miner` and `Wallet`.
 
 ### Running the tests
 
@@ -234,7 +234,7 @@ The tests import directly from `wallet.py` and `miner.py` in the project root. N
 | `TestWalletCreateSaveLoad` | 10 | Key generation, wallet-file format, encryption round-trip, wrong passphrase |
 | `TestWalletScanForCoins` | 9 | Coin detection, spent-output removal, UTXO fields, head tracking, incremental scan |
 | `TestWalletClassifyByTaint` | 7 | Return structure, empty blocklist, direct and multi-hop taint propagation |
-| `TestMinerConstruction` | 3 | Chain initialisation, genesis outputs spendable |
+| `TestMinerConstruction` | 3 | Chain initialization, genesis outputs spendable |
 | `TestMinerValidateTransaction` | 8 | Valid pass, bad UTXO, bad signature, value mismatch, AML, duplicate inputs |
 | `TestMinerAppendBlock` | 6 | Chain growth, prev_hash, spent removal, new outputs, no mutation on failure, double-spend |
 
