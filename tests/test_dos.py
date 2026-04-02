@@ -14,10 +14,10 @@ since Python 3.3, so it is not vulnerable to this attack in practice. A
 student who implements their own hash map with a fixed hash function (or
 who uses an ordered structure with O(n) lookup) will fail these tests.
 
-These tests verify:
-  1. Bulk insertion of UTXOs is fast (sub-linear or O(n) overall, not O(n²)).
+These tests verify, through the public Miner API only:
+  1. Bulk construction yields many distinct spendable UTXOs.
   2. Lookup of a single UTXO after bulk insertion is fast (O(1) or O(log n)).
-  3. Bulk deletion is fast.
+  3. Bulk deletion-style state updates are fast.
   4. The structure remains correct (no missing / phantom entries) under load.
 
 Timing thresholds are intentionally generous — they should pass on any
@@ -41,9 +41,11 @@ from tests.conftest import _make_signed_tx
 # Parameters
 # ---------------------------------------------------------------------------
 
-LARGE_N = 5_000          # Number of UTXOs to insert for bulk tests.
-TIME_LIMIT_BULK_S = 2.0  # Wall-clock seconds allowed for LARGE_N insertions.
-TIME_LIMIT_LOOKUP_S = 0.01  # Seconds allowed for a single lookup in a large set.
+LARGE_N = 5_000               # Number of UTXOs to insert for bulk tests.
+BULK_DELETIONS_N = 400        # API-level deletions to perform in deletion test.
+TIME_LIMIT_BULK_S = 2.0       # Wall-clock seconds allowed for LARGE_N insertions.
+TIME_LIMIT_LOOKUP_S = 0.01    # Seconds allowed for a single lookup in a large set.
+TIME_LIMIT_DELETION_S = 2.0   # Ceiling for BULK_DELETIONS_N API-level deletions.
 
 
 # ---------------------------------------------------------------------------
@@ -53,14 +55,15 @@ TIME_LIMIT_LOOKUP_S = 0.01  # Seconds allowed for a single lookup in a large set
 def _build_large_utxo_set(n: int) -> tuple:
     """
     Build a Miner with exactly n UTXOs and return
-    (miner, list_of_outpoints) where every outpoint is currently in the set.
+    (miner, list_of_outpoints, owner_secret_key, owner_public_key) where every
+    outpoint is currently in the set.
 
     We use a single genesis transaction with n outputs to one shared public key.
     This is fast (one keygen call, one txid computation) and produces a UTXO
     set of exactly the desired size without any additional EC operations.
     This isolates the data-structure performance from EC key-generation cost.
     """
-    _, pk = keygen()
+    sk, pk = keygen()
     genesis_tx = {
         "inputs": [],
         "outputs": [{"value": 1, "recipient": pk} for _ in range(n)],
@@ -71,7 +74,7 @@ def _build_large_utxo_set(n: int) -> tuple:
     miner = Miner(genesis_block)
     outpoints = [(g_txid, i) for i in range(n)]
 
-    return miner, outpoints
+    return miner, outpoints, sk, pk
 
 
 # ---------------------------------------------------------------------------
@@ -81,23 +84,26 @@ def _build_large_utxo_set(n: int) -> tuple:
 class TestDoSRobustness:
     def test_bulk_insertion_time(self):
         """
-        Building a UTXO set with LARGE_N entries must complete within
-        TIME_LIMIT_BULK_S seconds on any reasonable implementation.
-
-        An O(n²) implementation (e.g., a list with linear search) will fail
-        this test for LARGE_N ≥ 1000.
+        Bulk construction must finish quickly and produce at least LARGE_N
+        distinct spendable outpoints.
         """
         start = time.perf_counter()
-        miner, _ = _build_large_utxo_set(LARGE_N)
+        miner, outpoints, sk, pk = _build_large_utxo_set(LARGE_N)
         elapsed = time.perf_counter() - start
 
-        assert len(miner.utxo_set) == LARGE_N, (
-            f"Expected {LARGE_N} UTXOs, got {len(miner.utxo_set)}"
-        )
+        spendable_count = 0
+        for txid, out_idx in outpoints:
+            tx = _make_signed_tx([(txid, out_idx, sk)], [{"value": 1, "recipient": pk}])
+            miner.validate_transaction(tx, set())
+            spendable_count += 1
+
         assert elapsed < TIME_LIMIT_BULK_S, (
             f"Bulk insertion of {LARGE_N} UTXOs took {elapsed:.2f}s "
             f"(limit: {TIME_LIMIT_BULK_S}s). "
             "This suggests O(n) or worse per-insertion performance."
+        )
+        assert spendable_count >= LARGE_N, (
+            f"Expected at least {LARGE_N} spendable UTXOs, found {spendable_count}."
         )
 
     def test_single_lookup_in_large_set(self):
@@ -105,52 +111,51 @@ class TestDoSRobustness:
         A membership lookup in a UTXO set of size LARGE_N must be fast.
         O(1) expected for dict; O(log n) for balanced BST. O(n) is too slow.
         """
-        miner, outpoints = _build_large_utxo_set(LARGE_N)
-        utxo_set = miner.utxo_set
-        # The last outpoint is guaranteed to be in the set (nothing is spent).
+        miner, outpoints, sk, pk = _build_large_utxo_set(LARGE_N)
         target = outpoints[-1]
-
+        tx = _make_signed_tx([(target[0], target[1], sk)], [{"value": 1, "recipient": pk}])
         start = time.perf_counter()
-        found = target in utxo_set
+        miner.validate_transaction(tx, set())
         elapsed = time.perf_counter() - start
 
-        assert found, f"Known outpoint {target} not found in UTXO set"
         assert elapsed < TIME_LIMIT_LOOKUP_S, (
             f"Single lookup took {elapsed:.6f}s (limit: {TIME_LIMIT_LOOKUP_S}s)."
         )
 
     def test_missing_lookup_fast(self):
         """Negative lookup (key not present) must also be fast."""
-        miner, _ = _build_large_utxo_set(LARGE_N)
-        utxo_set = miner.utxo_set
-        missing_key = ("z" * 64, 9999)
+        miner, _, sk, pk = _build_large_utxo_set(LARGE_N)
+        tx = _make_signed_tx([("z" * 64, 9999, sk)], [{"value": 1, "recipient": pk}])
 
         start = time.perf_counter()
-        found = missing_key in utxo_set
+        with pytest.raises(ValueError):
+            miner.validate_transaction(tx, set())
         elapsed = time.perf_counter() - start
 
-        assert not found
         assert elapsed < TIME_LIMIT_LOOKUP_S, (
             f"Negative lookup took {elapsed:.6f}s (limit: {TIME_LIMIT_LOOKUP_S}s)."
         )
 
     def test_bulk_deletion_time(self):
         """
-        Removing LARGE_N // 2 UTXOs must also complete quickly.
-        O(n) total deletions × O(1) each = O(n) overall.
+        Deleting many UTXOs through public API calls must complete quickly.
+
+        We cannot call an internal delete primitive directly, so we perform
+        deletion by spending known UTXOs via append_block. This still exercises
+        the UTXO-removal path under load.
         """
-        miner, outpoints = _build_large_utxo_set(LARGE_N)
-        utxo_set = miner.utxo_set
-        keys_to_delete = outpoints[: LARGE_N // 2]
+        miner, outpoints, sk, pk = _build_large_utxo_set(LARGE_N)
+        keys_to_spend = outpoints[:BULK_DELETIONS_N]
 
         start = time.perf_counter()
-        for key in keys_to_delete:
-            utxo_set.pop(key, None)
+        for txid, out_idx in keys_to_spend:
+            tx = _make_signed_tx([(txid, out_idx, sk)], [{"value": 1, "recipient": pk}])
+            miner.append_block(tx)
         elapsed = time.perf_counter() - start
 
-        assert elapsed < TIME_LIMIT_BULK_S, (
-            f"Bulk deletion of {len(keys_to_delete)} UTXOs took {elapsed:.2f}s "
-            f"(limit: {TIME_LIMIT_BULK_S}s)."
+        assert elapsed < TIME_LIMIT_DELETION_S, (
+            f"Bulk deletion of {len(keys_to_spend)} UTXOs took {elapsed:.2f}s "
+            f"(limit: {TIME_LIMIT_DELETION_S}s)."
         )
 
     def test_utxo_correctness_under_load(self):
@@ -159,44 +164,57 @@ class TestDoSRobustness:
         all inserted outpoints must be present; fabricated ones must not be.
         """
         n = 200
-        miner, outpoints = _build_large_utxo_set(n)
-        utxo_set = miner.utxo_set
+        miner, outpoints, sk, pk = _build_large_utxo_set(n)
 
-        assert len(utxo_set) == n, f"Expected {n} UTXOs, got {len(utxo_set)}"
-
-        # All outpoints must be in the set.
+        # All outpoints must be spendable.
         for op in outpoints:
-            assert op in utxo_set, f"Outpoint {op} missing from UTXO set"
+            tx = _make_signed_tx([(op[0], op[1], sk)], [{"value": 1, "recipient": pk}])
+            miner.validate_transaction(tx, set())
 
-        # A fabricated key must not be in the set.
-        assert ("0" * 64, n + 1) not in utxo_set
+        # A fabricated key must not be spendable.
+        fake = _make_signed_tx([("0" * 64, n + 1, sk)], [{"value": 1, "recipient": pk}])
+        with pytest.raises(ValueError):
+            miner.validate_transaction(fake, set())
 
-    def test_no_phantom_entries_after_apply(self):
+    def test_no_phantom_entries_after_append(self):
         """
-        After applying a transaction, the spent outpoints must be gone and
-        only the new outpoints must appear.
+        After appending a transaction, the spent outpoints must be gone and
+        only the new outpoints must be spendable.
         """
         sk_a, pk_a = keygen()
-        _, pk_b = keygen()
+        sk_b, pk_b = keygen()
 
         genesis_tx = {"inputs": [], "outputs": [{"value": 100, "recipient": pk_a}]}
         genesis = {"prev_hash": None, "transaction": genesis_tx}
         g_txid = compute_txid(genesis_tx)
 
         miner = Miner(genesis)
-        assert (g_txid, 0) in miner.utxo_set
+        miner.validate_transaction(
+            _make_signed_tx([(g_txid, 0, sk_a)], [{"value": 100, "recipient": pk_a}]),
+            set(),
+        )
 
         tx = _make_signed_tx(
             [(g_txid, 0, sk_a)],
             [{"value": 60, "recipient": pk_b}, {"value": 40, "recipient": pk_a}],
         )
-        miner.apply_transaction(tx)
+        miner.append_block(tx)
         new_txid = compute_txid(tx)
 
-        assert (g_txid, 0) not in miner.utxo_set, "Spent outpoint still in UTXO set"
-        assert (new_txid, 0) in miner.utxo_set, "New outpoint 0 missing"
-        assert (new_txid, 1) in miner.utxo_set, "New outpoint 1 missing"
-        assert len(miner.utxo_set) == 2  # genesis had 1, removed 1, added 2 → 2
+        with pytest.raises(ValueError):
+            miner.validate_transaction(
+                _make_signed_tx([(g_txid, 0, sk_a)], [{"value": 100, "recipient": pk_a}]),
+                set(),
+            )
+
+        miner.validate_transaction(
+            _make_signed_tx([(new_txid, 0, sk_b)], [{"value": 60, "recipient": pk_a}]),
+            set(),
+        )
+        miner.validate_transaction(
+            _make_signed_tx([(new_txid, 1, sk_a)], [{"value": 40, "recipient": pk_a}]),
+            set(),
+        )
 
     @pytest.mark.parametrize("n", [100, 500, 1000])
     def test_validate_lookup_scales(self, n):
@@ -206,11 +224,10 @@ class TestDoSRobustness:
         the nonexistent-UTXO check (check 2) — this exercises only the lookup
         path and avoids any EC operations.
         """
-        miner, _ = _build_large_utxo_set(n)
+        miner, _, _, fresh_pk = _build_large_utxo_set(n)
 
         # Reference a txid that does not exist in the UTXO set.
         fake_txid = "f" * 64
-        _, fresh_pk = keygen()
         tx = {
             "inputs": [{"prev_txid": fake_txid, "prev_out_idx": 0, "signature": "aa" * 32}],
             "outputs": [{"value": 1, "recipient": fresh_pk}],

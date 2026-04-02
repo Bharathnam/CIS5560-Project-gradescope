@@ -99,10 +99,10 @@ class TestWalletCreateSaveLoad:
         w = Wallet.create("hunter2")
         assert isinstance(w, Wallet)
 
-    def test_wallet_has_public_key_attribute(self):
-        """A new wallet must expose a public_key attribute."""
+    def test_wallet_exposes_public_key_method(self):
+        """A new wallet must expose get_public_key()."""
         w = Wallet.create("pass")
-        assert hasattr(w, "public_key")
+        assert callable(getattr(w, "get_public_key", None))
 
     def test_public_key_is_33_bytes_hex(self):
         """
@@ -110,14 +110,14 @@ class TestWalletCreateSaveLoad:
         lowercase hex strings (66 hex characters).
         """
         w = Wallet.create("pass")
-        pk_bytes = bytes.fromhex(w.public_key)  # raises if not valid hex
+        pk_bytes = bytes.fromhex(w.get_public_key())  # raises if not valid hex
         assert len(pk_bytes) == 33
 
     def test_two_wallets_have_different_keys(self):
         """Each Wallet.create call must generate a fresh, independent keypair."""
         w1 = Wallet.create("p")
         w2 = Wallet.create("p")
-        assert w1.public_key != w2.public_key
+        assert w1.get_public_key() != w2.get_public_key()
 
     def test_save_returns_dict_with_required_fields(self):
         """
@@ -140,13 +140,13 @@ class TestWalletCreateSaveLoad:
         wf = Wallet.create("correct").save("correct")
         w = Wallet.load(wf, "correct")
         assert isinstance(w, Wallet)
-        assert hasattr(w, "secret_key")
-        assert hasattr(w, "public_key")
+        assert isinstance(w.get_secret_key(), str)
+        assert isinstance(w.get_public_key(), str)
 
     def test_load_wrong_passphrase_raises(self):
-        """Loading with the wrong passphrase must raise an exception."""
+        """Loading with the wrong passphrase must raise ValueError."""
         wf = Wallet.create("correct").save("correct")
-        with pytest.raises(Exception):
+        with pytest.raises(ValueError):
             Wallet.load(wf, "wrong")
 
     def test_round_trip_preserves_keys(self):
@@ -159,9 +159,9 @@ class TestWalletCreateSaveLoad:
         wf = original.save("roundtrip")
         recovered1 = Wallet.load(wf, "roundtrip")
         recovered2 = Wallet.load(wf, "roundtrip")
-        assert recovered1.secret_key == original.secret_key
-        assert recovered1.public_key == original.public_key
-        assert recovered2.secret_key == original.secret_key
+        assert recovered1.get_secret_key() == original.get_secret_key()
+        assert recovered1.get_public_key() == original.get_public_key()
+        assert recovered2.get_secret_key() == original.get_secret_key()
 
     def test_save_produces_fresh_salt_each_call(self):
         """
@@ -187,7 +187,7 @@ class TestWalletScanForCoins:
 
     The wallet must also support incremental scanning: if scan_for_coins is
     called a second time on a longer chain, it must process only the new blocks
-    (not rescan the whole chain from genesis).  self.head records the hash of
+    (not rescan the whole chain from genesis).  get_head() records the hash of
     the last processed block.
     """
 
@@ -286,18 +286,18 @@ class TestWalletScanForCoins:
         assert result[0]["value"] == 100
 
     def test_head_is_none_before_scan(self):
-        """A wallet constructed with no head argument must have head=None."""
+        """A wallet constructed with no head argument must report get_head()=None."""
         sk, pk = keygen()
         wallet = Wallet(sk, pk)
-        assert wallet.head is None
+        assert wallet.get_head() is None
 
     def test_head_updated_after_scan(self):
-        """After scan_for_coins, self.head must equal the hash of chain[-1]."""
+        """After scan_for_coins, get_head() must equal hash(chain[-1])."""
         alice_sk, alice_pk = keygen()
         genesis = _make_genesis([{"value": 10, "recipient": alice_pk}])
         wallet = Wallet(alice_sk, alice_pk)
         wallet.scan_for_coins([genesis])
-        assert wallet.head == compute_block_hash(genesis)
+        assert wallet.get_head() == compute_block_hash(genesis)
 
     def test_incremental_scan_gives_same_result_as_full_scan(self):
         """

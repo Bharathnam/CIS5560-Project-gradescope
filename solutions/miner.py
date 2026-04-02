@@ -4,8 +4,28 @@ solutions/miner.py — Reference implementation of miner.py.
 FOR INSTRUCTOR USE ONLY. Do not distribute to students.
 """
 
+from __future__ import annotations
+
 from crypto_utils import verify
 from chain_utils import parse_transaction, compute_block_hash, compute_txid, compute_signing_bytes
+
+
+def _as_block_dict(block: dict) -> dict:
+    """Accept either a block dict or a Block-like object with to_dict()."""
+    if hasattr(block, "to_dict"):
+        block = block.to_dict()
+    if not isinstance(block, dict):
+        raise ValueError("Block must be a dict or Block-compatible object.")
+    return block
+
+
+def _as_transaction_dict(transaction: dict) -> dict:
+    """Accept either a transaction dict or a Transaction-like object with to_dict()."""
+    if hasattr(transaction, "to_dict"):
+        transaction = transaction.to_dict()
+    if not isinstance(transaction, dict):
+        raise ValueError("Transaction must be a dict or Transaction-compatible object.")
+    return transaction
 
 
 class Miner:
@@ -35,6 +55,7 @@ class Miner:
             third-party sortedcontainers.SortedDict) gives O(log n) worst-case
             regardless of key values, at the cost of higher constant factors.
         """
+        genesis_block = _as_block_dict(genesis_block)
         self.chain: list[dict] = [genesis_block]
         tx = parse_transaction(genesis_block)
         txid = compute_txid(tx)
@@ -45,7 +66,8 @@ class Miner:
                 "recipient": output["recipient"],
             }
 
-    def apply_transaction(self, transaction: dict) -> None:
+    def _apply_transaction(self, transaction: dict) -> None:
+        transaction = _as_transaction_dict(transaction)
         txid = compute_txid(transaction)
 
         # Remove consumed outpoints.
@@ -65,6 +87,7 @@ class Miner:
         transaction: dict,
         blocklist: set[str],
     ) -> None:
+        transaction = _as_transaction_dict(transaction)
         inputs = transaction.get("inputs", [])
         outputs = transaction.get("outputs", [])
 
@@ -118,6 +141,7 @@ class Miner:
         transaction: dict,
         blocklist: set[str] | None = None,
     ) -> None:
+        transaction = _as_transaction_dict(transaction)
         if blocklist is None:
             blocklist = set()
 
@@ -128,4 +152,4 @@ class Miner:
         new_block = {"prev_hash": prev_hash, "transaction": transaction}
 
         self.chain.append(new_block)
-        self.apply_transaction(transaction)
+        self._apply_transaction(transaction)

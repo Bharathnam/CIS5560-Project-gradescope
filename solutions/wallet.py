@@ -4,11 +4,38 @@ solutions/wallet.py — Reference implementation of wallet.py.
 FOR INSTRUCTOR USE ONLY. Do not distribute to students.
 """
 
+from __future__ import annotations
+
 import json
 import os
 
 from crypto_utils import keygen, sign, verify, kdf, aes_encrypt, aes_decrypt
 from chain_utils import parse_transaction, compute_txid, compute_signing_bytes, compute_block_hash
+
+
+def _as_block_dict(block: dict) -> dict:
+    """Accept either a block dict or a Block-like object with to_dict()."""
+    if hasattr(block, "to_dict"):
+        block = block.to_dict()
+    if not isinstance(block, dict):
+        raise ValueError("Block must be a dict or Block-compatible object.")
+    return block
+
+
+def _as_chain_list(chain) -> list[dict]:
+    """
+    Accept either a list of block dicts/Block objects or a Blockchain-like object
+    exposing to_list().
+    """
+    if hasattr(chain, "to_list"):
+        chain = chain.to_list()
+    elif not isinstance(chain, list):
+        try:
+            chain = list(chain)
+        except TypeError as exc:
+            raise ValueError("Chain must be a list or Blockchain-compatible object.") from exc
+
+    return [_as_block_dict(block) for block in chain]
 
 
 class Wallet:
@@ -40,21 +67,58 @@ class Wallet:
         sk_hex, pk_hex = keygen()
         return cls(sk_hex, pk_hex)
 
+    # -----------------------------------------------------------------------
+    # Public accessors (method-only API surface)
+    # -----------------------------------------------------------------------
+
+    def get_secret_key(self) -> str:
+        return self.secret_key
+
+    def get_public_key(self) -> str:
+        return self.public_key
+
+    def get_head(self) -> str | None:
+        return self.head
+
     @classmethod
     def load(cls, wallet_file: dict, passphrase: str) -> "Wallet":
-        salt_hex = wallet_file["salt"]
-        nonce_hex = wallet_file["nonce"]
-        ciphertext_hex = wallet_file["ciphertext"]
-        key = kdf(passphrase, salt_hex)
-        plaintext = aes_decrypt(key, nonce_hex, ciphertext_hex)
-        state = json.loads(plaintext.decode("utf-8"))
-        return cls(state["secret_key"], state["public_key"])
+        try:
+            if wallet_file.get("version") != 1:
+                raise ValueError("Unsupported wallet version")
+            if wallet_file.get("kdf") != "scrypt":
+                raise ValueError("Unsupported KDF")
+            kdf_params = wallet_file.get("kdf_params", {})
+            if (
+                kdf_params.get("n") != 16384
+                or kdf_params.get("r") != 8
+                or kdf_params.get("p") != 1
+            ):
+                raise ValueError("Unsupported KDF parameters")
+
+            salt_hex = wallet_file["salt"]
+            nonce_hex = wallet_file["nonce"]
+            ciphertext_hex = wallet_file["ciphertext"]
+            key = kdf(passphrase, salt_hex)
+            plaintext = aes_decrypt(key, nonce_hex, ciphertext_hex)
+            state = json.loads(plaintext.decode("utf-8"))
+            secret_key = state["secret_key"]
+            public_key = state["public_key"]
+            head = state.get("head")
+            return cls(secret_key, public_key, head)
+        except ValueError:
+            raise
+        except Exception as exc:
+            raise ValueError("Malformed wallet file") from exc
 
     def save(self, passphrase: str) -> dict:
         salt_hex = os.urandom(16).hex()
         key = kdf(passphrase, salt_hex)
         plaintext = json.dumps(
-            {"secret_key": self.secret_key, "public_key": self.public_key},
+            {
+                "secret_key": self.secret_key,
+                "public_key": self.public_key,
+                "head": self.head,
+            },
             sort_keys=True,
             separators=(",", ":"),
         ).encode("utf-8")
@@ -69,6 +133,7 @@ class Wallet:
         }
 
     def scan_for_coins(self, chain: list[dict]) -> list[dict]:
+        chain = _as_chain_list(chain)
         if self.head is None:
             # Fresh wallet: scan from genesis.
             start_idx = 0
@@ -121,6 +186,8 @@ class Wallet:
         chain: list[dict],
         blocklist: set[str],
     ) -> dict:
+        chain = _as_chain_list(chain)
+        blocklist = set(blocklist)
         # -----------------------------------------------------------------------
         # Step 1 — diff the submitted blocklist against the stored one.
         # -----------------------------------------------------------------------

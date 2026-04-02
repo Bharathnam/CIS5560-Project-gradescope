@@ -65,7 +65,7 @@ class TestWalletCreate:
     def test_two_wallets_have_different_keys(self):
         w1 = Wallet.create("p")
         w2 = Wallet.create("p")
-        assert w1.public_key != w2.public_key
+        assert w1.get_public_key() != w2.get_public_key()
 
 
 # ===========================================================================
@@ -77,31 +77,31 @@ class TestWalletLoad:
         wf = Wallet.create("correct").save("correct")
         w = Wallet.load(wf, "correct")
         assert isinstance(w, Wallet)
-        assert hasattr(w, "secret_key")
-        assert hasattr(w, "public_key")
+        assert isinstance(w.get_secret_key(), str)
+        assert isinstance(w.get_public_key(), str)
 
     def test_secret_key_hex_format(self):
         wf = Wallet.create("p").save("p")
         w = Wallet.load(wf, "p")
-        sk_bytes = bytes.fromhex(w.secret_key)
+        sk_bytes = bytes.fromhex(w.get_secret_key())
         assert len(sk_bytes) == 32
 
     def test_public_key_hex_format(self):
         wf = Wallet.create("p").save("p")
         w = Wallet.load(wf, "p")
-        pk_bytes = bytes.fromhex(w.public_key)
+        pk_bytes = bytes.fromhex(w.get_public_key())
         assert len(pk_bytes) == 33
 
     def test_public_key_compressed_prefix(self):
         """Compressed secp256k1 public keys start with 02 or 03."""
         wf = Wallet.create("p").save("p")
         w = Wallet.load(wf, "p")
-        prefix = w.public_key[:2]
+        prefix = w.get_public_key()[:2]
         assert prefix in ("02", "03")
 
     def test_wrong_passphrase_raises(self):
         wf = Wallet.create("correct").save("correct")
-        with pytest.raises((ValueError, Exception)):
+        with pytest.raises(ValueError):
             Wallet.load(wf, "wrong")
 
     def test_round_trip_preserves_keys(self):
@@ -109,18 +109,18 @@ class TestWalletLoad:
         wf = w0.save("roundtrip")
         w1 = Wallet.load(wf, "roundtrip")
         w2 = Wallet.load(wf, "roundtrip")
-        assert w1.secret_key == w2.secret_key
-        assert w1.public_key == w2.public_key
+        assert w1.get_secret_key() == w2.get_secret_key()
+        assert w1.get_public_key() == w2.get_public_key()
 
     def test_empty_passphrase_works(self):
         wf = Wallet.create("").save("")
         w = Wallet.load(wf, "")
-        assert hasattr(w, "public_key")
+        assert isinstance(w.get_public_key(), str)
 
     def test_unicode_passphrase_works(self):
         wf = Wallet.create("🔑passphrase").save("🔑passphrase")
         w = Wallet.load(wf, "🔑passphrase")
-        assert hasattr(w, "public_key")
+        assert isinstance(w.get_public_key(), str)
 
 
 # ===========================================================================
@@ -132,8 +132,8 @@ class TestWalletSave:
         original = Wallet.create("p")
         saved_wf = original.save("newpass")
         recovered = Wallet.load(saved_wf, "newpass")
-        assert recovered.secret_key == original.secret_key
-        assert recovered.public_key == original.public_key
+        assert recovered.get_secret_key() == original.get_secret_key()
+        assert recovered.get_public_key() == original.get_public_key()
 
     def test_save_produces_fresh_salt(self):
         w = Wallet.create("p")
@@ -144,7 +144,7 @@ class TestWalletSave:
     def test_save_wrong_passphrase_cant_open(self):
         w = Wallet.create("p")
         saved_wf = w.save("newpass")
-        with pytest.raises((ValueError, Exception)):
+        with pytest.raises(ValueError):
             Wallet.load(saved_wf, "oldpass")
 
 
@@ -362,14 +362,14 @@ class TestWalletHeadTracking:
         """A freshly constructed wallet has no saved head."""
         sk, pk = keys["alice"]
         wallet = Wallet(sk, pk)
-        assert wallet.head is None
+        assert wallet.get_head() is None
 
     def test_head_updated_after_scan(self, simple_chain, keys):
         """After scanning, head equals the hash of the last block in the chain."""
         alice_sk, alice_pk = keys["alice"]
         wallet = Wallet(alice_sk, alice_pk)
         wallet.scan_for_coins(simple_chain)
-        assert wallet.head == compute_block_hash(simple_chain[-1])
+        assert wallet.get_head() == compute_block_hash(simple_chain[-1])
 
     def test_incremental_scan_correct_results(self, simple_chain, keys):
         """

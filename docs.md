@@ -31,6 +31,11 @@ Students implement two classes:
 - **`Wallet`** (in `wallet.py`) — encrypted key storage, incremental chain scanning, stateful AML taint classification.
 - **`Miner`** (in `miner.py`) — UTXO bookkeeping, transaction validation, AML enforcement, block appending.
 
+The repo also provides explicit data model classes in `models.py`:
+- **`Transaction`**
+- **`Block`**
+- **`Blockchain`**
+
 Everything else (cryptographic primitives, chain format, test data) is provided. **Student files are minimal stubs**: they define method signatures and describe input/output contracts, but prescribe no data structures or algorithms. Students are expected to make and justify those design decisions themselves.
 
 ---
@@ -42,6 +47,7 @@ project/
 │
 ├── crypto_utils.py          # Provided (read-only). All cryptographic primitives.
 ├── chain_utils.py           # Provided (read-only). Block/chain parsing and hashing.
+├── models.py                # Provided data model classes (Transaction/Block/Blockchain).
 │
 ├── wallet.py                # ← Student submission file (Wallet class skeleton).
 ├── miner.py                 # ← Student submission file (Miner class skeleton).
@@ -139,6 +145,11 @@ All data is stored as **JSON**. The canonical serialization for hashing uses:
 ```python
 json.dumps(obj, sort_keys=True, separators=(',', ':'))
 ```
+
+The provided classes in `models.py` can be converted to/from these wire formats:
+- `Transaction.to_dict()` / `Transaction.from_dict(...)`
+- `Block.to_dict()` / `Block.from_dict(...)`
+- `Blockchain.to_list()` / `Blockchain.from_list(...)`
 
 ### 4.1 Chain file
 
@@ -432,15 +443,16 @@ Write a chain to a JSON file. Used by `generate_chains.py`.
 Students implement the `Wallet` class. **The stub prescribes no data structures or
 algorithms** — students choose and justify their own internal design. The only fixed
 points are the public method signatures and the behavioral contracts described below.
+Tests should call wallet methods only and must not assume internal attribute names.
 
 ---
 
 ### `class Wallet`
 
-Fixed public attributes (set in `__init__`):
-- `secret_key: str` — hex-encoded 32-byte private key.
-- `public_key: str` — hex-encoded 33-byte compressed public key.
-- `head: str | None` — hash of the last block scanned, or `None`.
+Fixed public methods:
+- `get_secret_key() -> str`
+- `get_public_key() -> str`
+- `get_head() -> str | None`
 
 Any additional internal state (UTXO tracking, taint caching, blocklist tracking) is
 left entirely to the student.
@@ -449,8 +461,8 @@ left entirely to the student.
 
 ### `Wallet(secret_key, public_key, head=None)`
 
-Direct constructor — stores the keypair and optional head as instance attributes.
-Provided so tests can build a wallet from a known keypair without encryption.
+Direct constructor — accepts a known keypair and optional scan head.
+Provided so tests can build a wallet from known keys without encryption.
 
 ---
 
@@ -479,13 +491,14 @@ ciphertexts.
 ### `wallet.scan_for_coins(chain) -> list[dict]`
 
 Scan the blockchain **incrementally** and return this wallet's current UTXOs.
+`chain` may be a `Blockchain` instance or an equivalent list of block dicts.
 
-- Uses `self.head` to resume from the last processed block. Scanning from scratch
-  (when `self.head is None`) starts at genesis.
+- Uses the wallet's saved scan head (`get_head()`) to resume from the last
+  processed block. Scanning from scratch (when head is `None`) starts at genesis.
 - Locating the saved head must be **O(diff)**, not O(chain length), where diff is the
   number of new blocks since the last scan.
-- Updates `self.head` to `compute_block_hash(chain[-1])` after processing.
-- **Raises `ValueError`** if `self.head` is set but not found anywhere in the chain.
+- Updates the saved scan head to `compute_block_hash(chain[-1])` after processing.
+- **Raises `ValueError`** if the saved head is set but not found anywhere in the chain.
 
 **Returns:** list of UTXO dicts. Each dict contains at least:
 `txid`, `out_idx`, `value`, `recipient`.
@@ -495,6 +508,7 @@ Scan the blockchain **incrementally** and return this wallet's current UTXOs.
 ### `wallet.classify_coins_by_taint(chain, blocklist) -> dict`
 
 Classify each owned UTXO as tainted or untainted.
+`chain` may be a `Blockchain` instance or an equivalent list of block dicts.
 
 A UTXO is **tainted** if any output in its full transitive ancestry (following
 transaction inputs recursively back to genesis) was ever paid to an address in
@@ -534,13 +548,13 @@ Any internal state used for UTXO tracking is left to the student.
 Initialize the miner from a genesis block. After construction the miner must be ready
 to validate and append further transactions. Students must include a brief comment
 explaining their choice of data structure for unspent output tracking.
+`genesis_block` may be a `Block` instance or an equivalent block dict.
 
 ---
 
-### `miner.apply_transaction(transaction) -> None`
-
-Apply an already-validated transaction to internal UTXO state. Consumed outpoints must
-no longer be spendable; newly created outpoints must become spendable.
+Internal helpers are implementation-defined. Students may use private helper methods
+for state transitions (for example, a UTXO update helper), but helper names are not
+part of the public API contract.
 
 ---
 
@@ -548,6 +562,7 @@ no longer be spendable; newly created outpoints must become spendable.
 
 Validate a transaction. Raises `ValueError` with a descriptive message if any check
 fails; returns `None` implicitly if all pass.
+`transaction` may be a `Transaction` instance or an equivalent transaction dict.
 
 **Checks (in order):**
 
@@ -568,7 +583,8 @@ For check 3: use `compute_signing_bytes(transaction)` to get the bytes to verify
 
 Validate and append a new block. The new block's `prev_hash` must equal
 `compute_block_hash(self.chain[-1])`. On failure, chain and UTXO state must remain
-unmodified. `ValueError` propagates to the caller.
+unmodified. `ValueError` propagates to the caller. `transaction` may be a
+`Transaction` instance or an equivalent transaction dict.
 
 ---
 
@@ -578,7 +594,7 @@ unmodified. `ValueError` propagates to the caller.
 
 ### Design overview
 
-The reference wallet stores three pieces of internal state beyond the public attributes:
+The reference wallet stores two pieces of internal state beyond the public API methods:
 
 - **`_utxos: dict`** keyed by `(txid, out_idx)`. Each value is a UTXO dict with the
   standard fields (`txid`, `out_idx`, `value`, `recipient`) plus:
@@ -628,8 +644,7 @@ notes that Python's hash-seed randomisation (`PYTHONHASHSEED`, enabled since Pyt
 prevents adversarial key construction, making average-case O(1) lookup safe against
 hash-flooding attacks.
 
-`apply_transaction`, `validate_transaction`, and `append_block` follow the checks
-listed in §8 exactly.
+`validate_transaction` and `append_block` follow the checks listed in §8 exactly.
 
 ---
 
@@ -689,7 +704,7 @@ by `conftest.py`; no pre-generated chain files are required.
 **All tests are behavioral.** No test probes internal data structure choices (e.g., how
 the UTXO set is keyed, what attribute names the student uses for internal state). Tests
 call public methods and assert on return values, raised exceptions, and observable
-side-effects (e.g., `len(miner.chain)`, `wallet.head`).
+side-effects (e.g., `len(miner.chain)`, `wallet.get_head()`).
 
 ---
 
@@ -736,15 +751,16 @@ state directly.
 | `test_nonexistent_output_not_spendable` | Out-of-range output index rejected with `ValueError` |
 | `test_genesis_with_single_output` | Single-output genesis: that output valid, index 1 invalid |
 
-#### `TestMinerApplyTransaction` (3 tests)
+#### `TestMinerStateTransitions` (3 tests)
 
-All tests verify UTXO state changes through subsequent `validate_transaction` calls.
+All tests verify UTXO state changes through `append_block` and subsequent
+`validate_transaction` calls.
 
 | Test | Property verified |
 |------|-------------------|
-| `test_spent_input_no_longer_valid` | Consumed outpoint rejected with `ValueError` after apply |
-| `test_new_outputs_are_spendable` | New outputs accepted by `validate_transaction` after apply |
-| `test_unrelated_outputs_still_spendable` | Untouched outputs remain valid after apply |
+| `test_spent_input_no_longer_valid` | Consumed outpoint rejected with `ValueError` after append |
+| `test_new_outputs_are_spendable` | New outputs accepted by `validate_transaction` after append |
+| `test_unrelated_outputs_still_spendable` | Untouched outputs remain valid after append |
 
 #### `TestMinerValidateTransaction` (11 tests)
 
@@ -802,7 +818,7 @@ Calls `Wallet.create("pass").save("pass")` and inspects the returned wallet file
 
 | Test | Property verified |
 |------|-------------------|
-| `test_load_correct_passphrase` | Returns `Wallet` with `secret_key` and `public_key` attrs |
+| `test_load_correct_passphrase` | Returns `Wallet` with getter methods for key material |
 | `test_secret_key_hex_format` | 32 bytes |
 | `test_public_key_hex_format` | 33 bytes |
 | `test_public_key_compressed_prefix` | Starts with `02` or `03` |
@@ -854,8 +870,8 @@ All tests call `wallet.scan_for_coins(chain)` first, then `wallet.classify_coins
 
 | Test | Property verified |
 |------|-------------------|
-| `test_head_is_none_on_new_wallet` | Freshly constructed wallet has `head is None` |
-| `test_head_updated_after_scan` | `wallet.head` equals `compute_block_hash(chain[-1])` after scan |
+| `test_head_is_none_on_new_wallet` | Freshly constructed wallet has `get_head() is None` |
+| `test_head_updated_after_scan` | `wallet.get_head()` equals `compute_block_hash(chain[-1])` after scan |
 | `test_incremental_scan_correct_results` | Scanning in two steps yields the same UTXOs as one full scan |
 | `test_missing_head_raises_value_error` | `ValueError` raised if saved head is not found in chain |
 | `test_incremental_scan_significantly_faster` | Incremental scan of 1 new block is ≥10× faster than full scan of 501-block chain, demonstrating O(diff) head search |
@@ -878,8 +894,8 @@ no coins have `unknown` taint status, no chain traversal is performed at all**.
 ### 12.4 `tests/test_dos.py`
 
 9 tests verifying that the UTXO set implementation is not vulnerable to algorithmic
-complexity attacks. These tests call `apply_transaction` and `validate_transaction`
-through the normal API and do not assume any particular internal data structure.
+complexity attacks. These tests call `append_block` and `validate_transaction`
+through the public API and do not assume any particular internal data structure.
 
 #### Key parameter
 
@@ -891,12 +907,12 @@ LARGE_N = 5_000  # UTXOs in the bulk test set
 
 | Test | Property verified |
 |------|-------------------|
-| `test_bulk_insertion_time` | Building 5 000 UTXOs completes in < 2 s |
+| `test_bulk_insertion_time` | Build time < 2 s and at least 5 000 distinct outpoints are spendable |
 | `test_single_lookup_in_large_set` | Single validation lookup in 5 000-entry set < 10 ms |
 | `test_missing_lookup_fast` | Negative (miss) lookup also < 10 ms |
-| `test_bulk_deletion_time` | Deleting 2 500 UTXOs completes in < 2 s |
+| `test_bulk_deletion_time` | 400 API-level deletions complete in < 2 s |
 | `test_utxo_correctness_under_load` | All 200 inserted outpoints accepted; fake key rejected |
-| `test_no_phantom_entries_after_apply` | Spent outpoints rejected; new outpoints accepted; count correct |
+| `test_no_phantom_entries_after_append` | Spent outpoints rejected; new outpoints accepted |
 | `test_validate_lookup_scales[100]` | `validate_transaction` completes in < 100 ms on a 100-entry set |
 | `test_validate_lookup_scales[500]` | Same on 500-entry set |
 | `test_validate_lookup_scales[1000]` | Same on 1 000-entry set |
@@ -924,13 +940,13 @@ from miner  import Miner
 | Test | Property verified |
 |------|-------------------|
 | `test_create_returns_wallet_instance` | `Wallet.create()` returns a `Wallet` |
-| `test_wallet_has_public_key_attribute` | `public_key` attribute exists |
+| `test_wallet_exposes_public_key_method` | `get_public_key()` method exists |
 | `test_public_key_is_33_bytes_hex` | Valid hex, exactly 33 bytes |
 | `test_two_wallets_have_different_keys` | Each `create()` generates a fresh keypair |
 | `test_save_returns_dict_with_required_fields` | All 6 required wallet-file fields present |
 | `test_save_uses_scrypt_kdf` | `kdf == "scrypt"` and correct `kdf_params` |
-| `test_load_correct_passphrase_returns_wallet` | Returns `Wallet` with `secret_key` and `public_key` |
-| `test_load_wrong_passphrase_raises` | Wrong passphrase raises an exception |
+| `test_load_correct_passphrase_returns_wallet` | Returns `Wallet` with key getter methods |
+| `test_load_wrong_passphrase_raises` | Wrong passphrase raises `ValueError` |
 | `test_round_trip_preserves_keys` | Keys survive `save()` → `load()` round-trip |
 | `test_save_produces_fresh_salt_each_call` | Two `save()` calls produce different salts |
 
@@ -944,8 +960,8 @@ from miner  import Miner
 | `test_utxo_txid_and_out_idx_are_correct` | `txid` matches `compute_txid`; `out_idx` matches output position |
 | `test_no_coins_found_for_unrelated_key` | Key not in chain → empty list |
 | `test_spent_coin_not_returned` | Consumed output absent; recipient's new coin present |
-| `test_head_is_none_before_scan` | `wallet.head is None` on construction |
-| `test_head_updated_after_scan` | `wallet.head` equals `compute_block_hash(chain[-1])` |
+| `test_head_is_none_before_scan` | `wallet.get_head() is None` on construction |
+| `test_head_updated_after_scan` | `wallet.get_head()` equals `compute_block_hash(chain[-1])` |
 | `test_incremental_scan_gives_same_result_as_full_scan` | Two-step scan yields same UTXO set as one-pass scan |
 
 #### `TestWalletClassifyByTaint` (7 tests)
@@ -1091,11 +1107,12 @@ The student stubs explicitly leave these choices open:
 Students may only use:
 - `crypto_utils` (provided)
 - `chain_utils` (provided)
+- `models` (provided)
 - Python standard library modules (`json`, `os`, `hashlib`, `copy`, etc.)
 
 They may **not** add third-party packages.
 
-### Common student mistakes to look for
+### Common mistakes to look for
 
 | Mistake | Which test catches it |
 |---------|----------------------|

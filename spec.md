@@ -6,10 +6,11 @@ In this project you will implement two core components of a simplified, local bl
 
 - **`miner.py`** — a `Miner` class that maintains a blockchain, validates transactions, and enforces Anti-Money Laundering (AML) rules.
 - **`wallet.py`** — a `Wallet` class that manages encrypted keys, scans the blockchain to find owned coins, and classifies them by taint.
+- **`models.py`** (provided) — data model classes for `Transaction`, `Block`, and `Blockchain`.
 
 Both files are provided as stubs. Your task is to implement every method marked `raise NotImplementedError`. You are free to add any helper methods, attributes, or internal data structures you need — the only requirement is that the public API (method names, arguments, and return types) stays exactly as specified.
 
-You may import from `crypto_utils`, `chain_utils`, and the Python standard library. **Do not add third-party packages.**
+You may import from `crypto_utils`, `chain_utils`, `models`, and the Python standard library. **Do not add third-party packages.**
 
 ---
 
@@ -26,12 +27,39 @@ Linking each block to its predecessor via a hash creates a tamper-evident chain:
 
 In this project there is no networking, no consensus protocol, and no forks. The chain is maintained by a single miner.
 
+The provided `models.py` defines explicit classes for this structure:
+
+- `Transaction`
+- `Block`
+- `Blockchain`
+
+These classes expose `to_dict()` / `from_dict()` helpers so they can interoperate
+with existing helpers that operate on dict/list JSON structures.
+
 ### Transactions and UTXOs
 
 A **transaction** moves coins from one or more owners to one or more recipients. It contains:
 
 - **inputs** — references to previously created outputs (each identified by a `prev_txid` and `prev_out_idx`), along with an ECDSA signature proving ownership.
 - **outputs** — new coin allocations, each specifying a `value` (integer) and a `recipient` (a compressed secp256k1 public key).
+
+Important: output recipients in a transaction do **not** need to be unique.
+The same recipient may appear in multiple outputs in the same transaction.
+This is why inputs reference outputs by `(prev_txid, prev_out_idx)` rather than
+by recipient public key.
+
+The provided `models.py` makes this explicit with these classes:
+
+```python
+TxInput(prev_txid: str, prev_out_idx: int, signature: str | None)
+TxOutput(value: int, recipient: str)
+Transaction(inputs: list[TxInput], outputs: list[TxOutput])
+Block(prev_hash: str | None, transaction: Transaction)
+Blockchain(blocks: list[Block])
+```
+
+`to_dict()` / `from_dict()` helpers are provided so these classes can interoperate
+with JSON parsing and hashing helpers.
 
 The canonical bookkeeping model is the **UTXO set** (Unspent Transaction Output set). An output is "unspent" until a transaction claims it as an input. Only UTXOs can be spent. The rules are:
 
@@ -52,7 +80,7 @@ This project uses secp256k1 ECDSA keys (the same curve as Bitcoin):
 
 Signing is done over the **signing bytes**: the canonical JSON of the transaction with every `signature` field set to `null`. This avoids a circular dependency (you cannot sign data that already contains the signature).
 
-`crypto_utils.py` provides `keygen()`, `sign(sk, data)`, and `verify(pk, sig, data)`. `chain_utils.py` provides `compute_txid`, `compute_block_hash`, and `compute_signing_bytes`. **Read the docstrings in those files** — they describe the exact input and output formats for every function.
+`crypto_utils.py` provides `keygen()`, `sign(sk, data)`, and `verify(pk, data, sig)`. `chain_utils.py` provides `compute_txid`, `compute_block_hash`, and `compute_signing_bytes`. **Read the docstrings in those files** — they describe the exact input and output formats for every function.
 
 ### Anti-Money Laundering (AML)
 
@@ -107,6 +135,7 @@ Before writing any code, read through these files:
 |------|---------|
 | `crypto_utils.py` | Key generation, signing, verification, KDF, encryption/decryption |
 | `chain_utils.py` | Block/transaction parsing, hashing helpers |
+| `models.py` | Provided classes: `Transaction`, `Block`, `Blockchain` |
 | `miner.py` | Your `Miner` stub — implement this |
 | `wallet.py` | Your `Wallet` stub — implement this |
 | `tests/test_micro.py` | The student-facing test suite (see §6) |
@@ -123,17 +152,22 @@ The `Miner` class maintains the blockchain and a set of unspent outputs. It vali
 
 #### `__init__(genesis_block)`
 
-Initialize the miner from a genesis block. After construction, `self.chain` must be a list containing exactly the genesis block. The genesis transaction's outputs must immediately be available as spendable UTXOs.
+Initialize the miner from a genesis block. `genesis_block` may be a `Block`
+instance or an equivalent dict. After construction, `self.chain` must contain
+exactly the genesis block. The genesis transaction's outputs must immediately
+be available as spendable UTXOs.
 
 You must choose a data structure to track unspent outputs. Include a short comment in your code explaining what you chose and why it is appropriate. Consider what operations this data structure needs to support efficiently.
 
-#### `apply_transaction(transaction)`
-
-Update internal UTXO state to reflect a validated transaction: consumed inputs are removed from the UTXO set, and new outputs are added.
+Internal helpers are up to you (for example, a private method that updates UTXO
+state). Helper method names and internal attributes are not part of the grading
+contract.
 
 #### `validate_transaction(transaction, blocklist)`
 
-Check a transaction against the current UTXO state. Raise `ValueError` (with a descriptive message) if any of the following fail:
+Check a transaction against the current UTXO state. `transaction` may be a
+`Transaction` instance or an equivalent dict. Raise `ValueError` (with a
+descriptive message) if any of the following fail:
 
 1. **No duplicate inputs** — the same output cannot be spent twice within a single transaction.
 2. **All inputs exist** — every referenced `(prev_txid, prev_out_idx)` pair must be an unspent output.
@@ -143,13 +177,15 @@ Check a transaction against the current UTXO state. Raise `ValueError` (with a d
 
 Return `None` (implicitly) if all checks pass.
 
+No additional uniqueness rule is imposed on output recipients. Multiple outputs
+to the same recipient are valid.
+
 #### `append_block(transaction, blocklist=None)`
 
-Validate the transaction, then append it to the chain as a new block. The new block's `prev_hash` must equal `compute_block_hash(self.chain[-1])`. If validation fails, the chain and UTXO state must remain entirely unchanged.
-
-### Efficiency requirement
-
-Your UTXO data structure must support **O(1) average-case lookup and deletion**. A naive linear search through a list will be too slow for large UTXO sets and will fail the automated tests.
+Validate the transaction, then append it to the chain as a new block.
+`transaction` may be a `Transaction` instance or an equivalent dict. The new
+block's `prev_hash` must equal `compute_block_hash(self.chain[-1])`. If
+validation fails, the chain and UTXO state must remain entirely unchanged.
 
 ---
 
@@ -158,6 +194,10 @@ Your UTXO data structure must support **O(1) average-case lookup and deletion**.
 ### What the wallet does
 
 The `Wallet` class stores a secp256k1 keypair, scans the blockchain to find outputs owned by this wallet, and classifies those outputs by their taint status.
+
+Like `Miner`, wallet grading is contract-based: tests call public methods and
+validate behavior. Tests must not rely on internal attribute names or data
+structure choices.
 
 ### Methods to implement
 
@@ -176,7 +216,7 @@ Encrypt the wallet's private key and return a wallet-file dict. The format is:
     "kdf_params": {"n": 16384, "r": 8, "p": 1},
     "salt":       "<16-byte hex>",
     "nonce":      "<12-byte hex>",
-    "ciphertext": "<AES-GCM ciphertext + 16-byte tag, hex>"
+    "ciphertext": "<AES ciphertext + 16-byte tag, hex>"
 }
 ```
 
@@ -186,31 +226,48 @@ Use `kdf()` from `crypto_utils` to derive a 32-byte AES-256 key from the passphr
 
 Decrypt a wallet-file dict and return the reconstructed `Wallet`. Raise `ValueError` if the passphrase is wrong or the file is malformed.
 
+#### `get_secret_key()` → `str`
+
+Return this wallet's 32-byte private key hex string.
+
+#### `get_public_key()` → `str`
+
+Return this wallet's 33-byte compressed public key hex string.
+
+#### `get_head()` → `str | None`
+
+Return the hash of the last block this wallet has processed, or `None` if it
+has not scanned a chain yet.
+
 #### `scan_for_coins(chain)` → `list[dict]`
 
-Scan the blockchain and return the list of UTXOs currently owned by this wallet. Each UTXO dict must contain at least:
+Scan the blockchain and return the list of UTXOs currently owned by this wallet.
+`chain` may be a `Blockchain` instance or an equivalent list of blocks. Each
+UTXO dict must contain at least:
 
 ```python
 {"txid": str, "out_idx": int, "value": int, "recipient": str}
 ```
 
-An output is owned by this wallet if `output["recipient"] == self.public_key`. An output is unspent if no later transaction in the chain claims it as an input.
+An output is owned by this wallet if
+`output["recipient"] == wallet.get_public_key()`. An output is unspent if no
+later transaction in the chain claims it as an input.
 
-The wallet stores `self.head` — the hash of the last block it has processed. On the first call `self.head` is `None` and scanning starts from genesis. On subsequent calls, **only new blocks (those after the saved head) should be processed.** If `self.head` is set but not found in the provided chain, raise `ValueError`.
-
-**Efficiency requirement:** Locating the saved head must run in time proportional to the number of new blocks, not the total chain length. Do not rescan the entire chain on every call.
+The wallet tracks a saved scan head (`wallet.get_head()`). On the first call
+the head is `None` and scanning starts from genesis. On subsequent calls,
+**only new blocks (those after the saved head) should be processed.** If the
+saved head is set but not found in the provided chain, raise `ValueError`.
 
 #### `classify_coins_by_taint(chain, blocklist)` → `dict`
 
-Classify each owned UTXO as tainted or untainted. Return:
+Classify each owned UTXO as tainted or untainted. `chain` may be a `Blockchain`
+instance or an equivalent list of blocks. Return:
 
 ```python
 {"tainted": [<utxo>, ...], "untainted": [<utxo>, ...]}
 ```
 
 A coin is tainted if any output in its ancestry — found by recursively following inputs back to genesis — was ever paid to an address in `blocklist`.
-
-**Efficiency requirement:** Repeated calls with the same or similar blocklists must avoid redundant work. If a coin's taint status is already known and nothing has changed that could affect it, there is no need to re-examine its ancestry. Think carefully about what changes to the blocklist actually require recomputation and for which coins.
 
 ---
 
@@ -240,14 +297,14 @@ The tests import directly from `wallet.py` and `miner.py` in the project root. N
 
 ### What these tests do NOT cover
 
-- Efficiency / timing. The grading suite includes timing tests that verify your incremental scan and taint classification do not reprocess data unnecessarily.
+- Efficiency / timing. The grading suite includes timing tests that test the efficiency of implemented methods. 
 - All edge cases. Passing all 43 tests here is a necessary but not sufficient condition for a full grade.
 
 ---
 
 ## 7. Deliverables
 
-### Deliverable 1 — Design Document (due April 20)
+### Deliverable 1 — Design Document (due April 17)
 
 Submit a short design document (1–2 pages) covering:
 
@@ -255,8 +312,8 @@ Submit a short design document (1–2 pages) covering:
 - How your wallet stores and updates owned UTXOs between `scan_for_coins` calls.
 - Your strategy for making `classify_coins_by_taint` efficient across repeated calls with changing blocklists.
 
-We will schedule brief individual meetings around this deadline to discuss your design and make sure you are on the right track before you write the full implementation.
+We will provide feedback on the design document before the implementation phase.
 
-### Deliverable 2 — Implementation (due April 30)
+### Deliverable 2 — Implementation (due May 1)
 
 Submit your completed `miner.py` and `wallet.py` via Gradescope. An autograder will run the full test suite (which is larger than `test_micro.py`) and report your score. You may resubmit as many times as you like before the deadline — we encourage you to use Gradescope to check your progress incrementally.
