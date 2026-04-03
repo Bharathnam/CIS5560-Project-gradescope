@@ -1,6 +1,92 @@
 # CIS 5560 — Blockchain Project Specification
 
-## 1. Overview
+## 1. Preliminaries
+
+This section gives you the conceptual background you need before diving into the project. None of it assumes prior experience with blockchains or cryptography.
+
+> **Want to go deeper?** [Learn Me A Bitcoin](https://learnmeabitcoin.com/) is an excellent free resource that covers all of the concepts below — both a non-technical beginner's guide and a technical deep-dive for programmers.
+
+---
+
+### What is a Blockchain?
+
+A **blockchain** is a data structure that stores a list of records in a way that makes tampering detectable. Think of it as a ledger — a running log of events — where each entry is cryptographically linked to the one before it.
+
+Each record in the list is called a **block**. A block contains some data (in a cryptocurrency context, usually a transaction) and a **hash** of the previous block. A hash is a fixed-length fingerprint computed from a piece of data: the same input always produces the same fingerprint, but even a tiny change to the input produces a completely different one. By embedding the previous block's hash in the current block, every block is chained to every block before it. If someone tries to alter an old block, its hash changes — which breaks the link to the next block, and to every block after that. This makes the history tamper-evident without requiring a trusted central authority.
+
+The very first block has no predecessor, so its "previous hash" is simply `null`. This block is called the **genesis block**.
+
+In a real-world system like Bitcoin, many computers each maintain their own copy of the chain and must agree on which chain is the "true" one. This agreement mechanism is called a **consensus protocol**. Our project does not use one — there is a single authoritative chain and a single miner maintaining it.
+
+---
+
+### What is a Coin?
+
+In a blockchain-based currency, a **coin** (or more precisely, a coin output) is a record that says: *"some amount of value belongs to this address."* Coins are not physical objects or even stored as a balance somewhere. They are entries in the ledger that have been created (as an output of some past transaction) and not yet consumed (spent as an input to a later transaction).
+
+The quantity of a coin is its **value** — an integer in our system. A coin is always associated with a **recipient**, which is a public key that identifies who owns it.
+
+---
+
+### What is a Miner?
+
+In a blockchain system, a **miner** is responsible for:
+
+1. Receiving proposed transactions from users.
+2. **Validating** those transactions — checking that the sender owns the coins they are trying to spend, that no coins are created from thin air, and that no rules are violated.
+3. **Appending** valid transactions to the chain as new blocks.
+
+In a real network, many miners compete to add the next block (in proof-of-work systems, by solving a computational puzzle). The winner earns a reward. In our project, there is no competition and no reward — just a single miner that validates and appends.
+
+---
+
+### What is a Wallet?
+
+A **wallet** is the user-facing component of a blockchain system. Its core responsibilities are:
+
+1. **Generating and storing a keypair** — a private key (kept secret) and a corresponding public key (shared as your address). The public key is how others send coins to you; the private key is how you prove you own them.
+2. **Scanning the blockchain** to find which outputs belong to you and which are still unspent.
+3. **Signing transactions** when you want to spend your coins.
+
+Because your private key is the only thing that lets you spend your coins, losing it means losing your coins forever. This is why wallet software must support:
+- **Saving** the wallet to a file so it can be recovered later.
+- **Encrypting** that file with a passphrase so that anyone who obtains the file cannot use your key without knowing the passphrase.
+- **Loading** from a saved file to restore the wallet in a new session.
+
+---
+
+### ECDSA and secp256k1
+
+Our project uses the same cryptographic primitives as Bitcoin.
+
+**ECDSA (Elliptic Curve Digital Signature Algorithm)** is a method for creating and verifying digital signatures. A digital signature lets you prove — without revealing your private key — that you authorized a particular message. Anyone with your public key can verify the signature. In our system, signatures are used to prove that the person spending a coin is its rightful owner.
+
+**secp256k1** is the specific elliptic curve that defines the mathematical group used by ECDSA in Bitcoin (and in our project). You do not need to understand the underlying math. What matters practically:
+
+- The **private key** is a 32-byte secret number. It is used to create signatures.
+- The **public key** is a 33-byte value (in "compressed" form) derived from the private key. It is used to verify signatures and serves as your on-chain address.
+- Given a public key, it is computationally infeasible to recover the private key.
+
+The provided `crypto_utils.py` abstracts all of this for you with `keygen()`, `sign()`, and `verify()`.
+
+---
+
+### The UTXO Model
+
+The **UTXO model** (Unspent Transaction Output model) is the bookkeeping approach used by Bitcoin and by our project. Rather than maintaining per-user balances, the ledger tracks individual coin outputs and whether each one has been spent.
+
+Here is the intuition: when Alice sends 5 coins to Bob, the system does not subtract 5 from Alice's balance and add 5 to Bob's. Instead, it creates a *new output* that says "5 coins belong to Bob," and marks Alice's old output as consumed. Bob's "balance" is simply the sum of all outputs currently addressed to him that have not yet been spent.
+
+A coin output that has not yet been consumed is called a **UTXO** (Unspent Transaction Output). The set of all UTXOs at any moment represents the total value in circulation. Every transaction:
+- **Consumes** one or more existing UTXOs as inputs (proving ownership with signatures).
+- **Creates** one or more new UTXOs as outputs (assigning value to recipients).
+- Must be **value-preserving**: the total value in equals the total value out.
+
+The only exception is the **genesis transaction** — the very first transaction, which creates coins from nothing. Every coin in the system is ultimately traceable back to a genesis output.
+
+---
+
+## 2. Overview
 
 In this project you will implement two core components of a simplified, local blockchain system in Python:
 
@@ -14,39 +100,33 @@ You may import from `crypto_utils`, `chain_utils`, `models`, and the Python stan
 
 ---
 
-## 2. Background
+## 3. Project Model
 
-### Blockchains
+This section describes how our simplified blockchain system works.
 
-A blockchain is an ordered, append-only list of **blocks**. Each block contains:
+### Block and Chain Structure
 
-- `prev_hash` — the SHA-256 hash of the previous block (or `null` for the very first block, called the **genesis block**).
-- `transaction` — a single transaction.
+Our chain follows the general blockchain structure described in the Preliminaries: an ordered, append-only list of blocks, each linked to its predecessor by a hash. Two simplifications apply to our project:
 
-Linking each block to its predecessor via a hash creates a tamper-evident chain: changing any block would change its hash, breaking every block after it.
+- **One transaction per block.** Real blockchains batch many transactions into each block. Ours contains exactly one, which keeps the data model simple without changing any of the fundamental concepts.
+- **No consensus, no networking.** There is a single `Miner` instance that maintains the only copy of the chain. There are no competing miners, no forks, and no proof-of-work puzzle to solve.
 
-In this project there is no networking, no consensus protocol, and no forks. The chain is maintained by a single miner.
-
-The provided `models.py` defines explicit classes for this structure:
+The provided `models.py` defines:
 
 - `Transaction`
 - `Block`
 - `Blockchain`
 
-These classes expose `to_dict()` / `from_dict()` helpers so they can interoperate
-with existing helpers that operate on dict/list JSON structures.
+These classes expose `to_dict()` / `from_dict()` helpers so they can interoperate with existing helpers that operate on dict/list JSON structures.
 
 ### Transactions and UTXOs
 
-A **transaction** moves coins from one or more owners to one or more recipients. It contains:
+Our project uses the UTXO model described in §1. Concretely, a `Transaction` in this project contains:
 
 - **inputs** — references to previously created outputs (each identified by a `prev_txid` and `prev_out_idx`), along with an ECDSA signature proving ownership.
 - **outputs** — new coin allocations, each specifying a `value` (integer) and a `recipient` (a compressed secp256k1 public key).
 
-Important: output recipients in a transaction do **not** need to be unique.
-The same recipient may appear in multiple outputs in the same transaction.
-This is why inputs reference outputs by `(prev_txid, prev_out_idx)` rather than
-by recipient public key.
+Important: output recipients in a transaction do **not** need to be unique. The same recipient may appear in multiple outputs in the same transaction. This is why inputs reference outputs by `(prev_txid, prev_out_idx)` rather than by recipient public key.
 
 The provided `models.py` makes this explicit with these classes:
 
@@ -58,10 +138,9 @@ Block(prev_hash: str | None, transaction: Transaction)
 Blockchain(blocks: list[Block])
 ```
 
-`to_dict()` / `from_dict()` helpers are provided so these classes can interoperate
-with JSON parsing and hashing helpers.
+`to_dict()` / `from_dict()` helpers are provided so these classes can interoperate with JSON parsing and hashing helpers.
 
-The canonical bookkeeping model is the **UTXO set** (Unspent Transaction Output set). An output is "unspent" until a transaction claims it as an input. Only UTXOs can be spent. The rules are:
+The UTXO validation rules (as described in §1) are:
 
 1. Every input must reference a UTXO that currently exists.
 2. The input must be signed by the private key corresponding to the UTXO's `recipient` field.
@@ -73,7 +152,7 @@ A **transaction identifier** (`txid`) is the SHA-256 hash of the full transactio
 
 ### Keys and Signatures
 
-This project uses secp256k1 ECDSA keys (the same curve as Bitcoin):
+This project uses secp256k1 ECDSA keys (see §1 for background on what these are):
 
 - **Private key** — 32 bytes, kept secret, used to sign.
 - **Public key** — 33 bytes (compressed), used as an address and to verify signatures.
@@ -94,7 +173,7 @@ The system enforces AML at two levels:
 
 ---
 
-## 3. Getting Started
+## 4. Getting Started
 
 ### Install Python
 
@@ -138,11 +217,11 @@ Before writing any code, read through these files:
 | `models.py` | Provided classes: `Transaction`, `Block`, `Blockchain` |
 | `miner.py` | Your `Miner` stub — implement this |
 | `wallet.py` | Your `Wallet` stub — implement this |
-| `tests/test_micro.py` | The student-facing test suite (see §6) |
+| `tests/test_micro.py` | The student-facing test suite (see §7) |
 
 ---
 
-## 4. Miner
+## 5. Miner
 
 ### What the miner does
 
@@ -189,7 +268,7 @@ validation fails, the chain and UTXO state must remain entirely unchanged.
 
 ---
 
-## 5. Wallet
+## 6. Wallet
 
 ### What the wallet does
 
@@ -271,7 +350,7 @@ A coin is tainted if any output in its ancestry — found by recursively followi
 
 ---
 
-## 6. Micro-Test Suite
+## 7. Micro-Test Suite
 
 `tests/test_micro.py` is provided for your use. It contains 43 self-contained tests that cover the core behavior of both `Miner` and `Wallet`.
 
@@ -302,7 +381,7 @@ The tests import directly from `wallet.py` and `miner.py` in the project root. N
 
 ---
 
-## 7. Deliverables
+## 8. Deliverables
 
 ### Deliverable 1 — Design Document (due April 17)
 
