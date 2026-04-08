@@ -342,10 +342,10 @@ class TestWalletScanForCoins:
 
     Required UTXO fields: txid, out_idx, value, recipient.
 
-    The wallet must also support incremental scanning: if scan_for_coins is
-    called a second time on a longer chain, it must process only the new blocks
-    (not rescan the whole chain from genesis).  get_head() records the hash of
-    the last processed block.
+    The wallet must also support repeated calls on chain extensions: if
+    scan_for_coins is called a second time on a longer chain, the result must
+    be consistent with a single full scan, and the implementation must handle
+    this efficiently.
     """
 
     def test_returns_list(self):
@@ -442,19 +442,16 @@ class TestWalletScanForCoins:
         assert len(result) == 1
         assert result[0]["value"] == 100
 
-    def test_head_is_none_before_scan(self):
-        """A wallet constructed with no head argument must report get_head()=None."""
-        sk, pk = keygen()
-        wallet = Wallet(sk, pk)
-        assert wallet.get_head() is None
-
-    def test_head_updated_after_scan(self):
-        """After scan_for_coins, get_head() must equal hash(chain[-1])."""
+    def test_non_extension_chain_raises(self):
+        """Calling scan_for_coins a second time on a chain that is not an extension
+        of the previously scanned chain must raise ValueError."""
         alice_sk, alice_pk = keygen()
         genesis = _make_genesis([{"value": 10, "recipient": alice_pk}])
         wallet = Wallet(alice_sk, alice_pk)
         wallet.scan_for_coins(Blockchain([genesis]))
-        assert wallet.get_head() == compute_block_hash(genesis)
+        other_genesis = _make_genesis([{"value": 5, "recipient": alice_pk}])
+        with pytest.raises(ValueError):
+            wallet.scan_for_coins(Blockchain([other_genesis]))
 
     def test_incremental_scan_gives_same_result_as_full_scan(self):
         """

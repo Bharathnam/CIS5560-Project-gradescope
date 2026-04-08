@@ -7,7 +7,6 @@ Provides:
   - Chain file loading
   - Block and transaction parsing
   - Canonical hashing for blocks and transactions
-  - Signing-byte computation for ECDSA verification
   - Blocklist loading
 """
 

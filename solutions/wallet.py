@@ -26,19 +26,23 @@ class Wallet:
     Attributes:
         secret_key (SecretKey): Hex-encoded 32-byte private key (64 characters).
         public_key (PublicKey): Hex-encoded 33-byte compressed public key (66 characters).
-        head (BlockHash | None): SHA-256 hex hash of the last block this wallet
-            scanned, or None if the wallet has never scanned a chain.
+
+    Internal state (not exposed to students):
+        _seen_tip (BlockHash | None): hash of the last block this wallet processed,
+            or None if the wallet has never scanned a chain.
+        _utxos (dict): the wallet's current UTXO set, keyed by (txid, out_idx).
+        _blocklist (set): the blocklist as of the last classify_coins_by_taint call.
     """
 
     def __init__(
         self,
         secret_key: SecretKey,
         public_key: PublicKey,
-        head: BlockHash | None = None,
     ) -> None:
         self.secret_key = secret_key
         self.public_key = public_key
-        self.head = head
+        # Internal state — students choose their own representation.
+        self._seen_tip: BlockHash | None = None
         # Each value is a UTXO dict with keys:
         #   txid, out_idx, value, recipient,
         #   taint ("unknown" | "tainted" | "untainted"),
@@ -53,7 +57,7 @@ class Wallet:
         return cls(SecretKey(sk_hex), PublicKey(pk_hex))
 
     # -----------------------------------------------------------------------
-    # Public accessors (method-only API surface)
+    # Public accessors
     # -----------------------------------------------------------------------
 
     def get_secret_key(self) -> SecretKey:
@@ -61,9 +65,6 @@ class Wallet:
 
     def get_public_key(self) -> PublicKey:
         return self.public_key
-
-    def get_head(self) -> BlockHash | None:
-        return self.head
 
     @classmethod
     def load(cls, wallet_file: dict, passphrase: str) -> "Wallet":
@@ -88,8 +89,7 @@ class Wallet:
             state = json.loads(plaintext.decode("utf-8"))
             secret_key = SecretKey(state["secret_key"])
             public_key = PublicKey(state["public_key"])
-            head = BlockHash(state["head"]) if state.get("head") is not None else None
-            return cls(secret_key, public_key, head)
+            return cls(secret_key, public_key)
         except ValueError:
             raise
         except Exception as exc:
@@ -102,7 +102,6 @@ class Wallet:
             {
                 "secret_key": self.secret_key,
                 "public_key": self.public_key,
-                "head": self.head,
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -118,23 +117,24 @@ class Wallet:
         }
 
     def scan_for_coins(self, chain: Blockchain) -> list[dict]:
-        if self.head is None:
+        if self._seen_tip is None:
             # Fresh wallet: scan from genesis.
             start_idx = 0
         else:
-            # Locate the saved head by searching backward from the tip.
-            # In the common case (chain extended by a small diff), the head
-            # sits just before the new blocks, so the search terminates after
-            # checking only the diff — O(diff_size) instead of O(chain_length).
+            # Locate the previously seen tip by searching backward from the
+            # current tip. In the common case (chain extended by a small diff),
+            # the saved tip sits just before the new blocks, so the search
+            # terminates after checking only the diff — O(diff_size) instead
+            # of O(chain_length).
             start_idx = None
             for i in range(len(chain) - 1, -1, -1):
-                if compute_block_hash(chain[i]) == self.head:
+                if compute_block_hash(chain[i]) == self._seen_tip:
                     start_idx = i + 1
                     break
             if start_idx is None:
                 raise ValueError(
-                    "Wallet's saved head block was not found in the provided chain. "
-                    "Refusing to scan an incompatible or tampered chain."
+                    "The provided chain is not an extension of the chain this "
+                    "wallet previously processed. Refusing to scan."
                 )
 
         # Process only the new (unseen) blocks.
@@ -159,9 +159,9 @@ class Wallet:
                 key = (inp.prev_txid, inp.prev_out_idx)
                 self._utxos.pop(key, None)
 
-        # Advance the saved head to the new tip.
+        # Advance the saved tip to the new chain tip.
         if chain:
-            self.head = compute_block_hash(chain[-1])
+            self._seen_tip = compute_block_hash(chain[-1])
 
         return list(self._utxos.values())
 
@@ -191,7 +191,6 @@ class Wallet:
             for utxo_data in self._utxos.values():
                 if utxo_data["taint"] == "untainted":
                     utxo_data["taint"] = "unknown"
-                    # culprit is already None for untainted coins
 
         # -----------------------------------------------------------------------
         # Step 2 — update the stored blocklist.

@@ -336,7 +336,7 @@ class TestWalletClassifyByTaint:
         tainted_keys = {(u["txid"], u["out_idx"]) for u in result["tainted"]}
         assert all((u["txid"], u["out_idx"]) in tainted_keys for u in owned)
 
-    def test_second_call_same_blocklist_no_recompute(self, aml_chain, keys, blocklist_set):
+    def test_second_call_same_blocklist_consistent_result(self, aml_chain, keys, blocklist_set):
         """
         A second classify call with the same blocklist must produce the same
         result without re-investigating any coin (all statuses are already
@@ -352,23 +352,10 @@ class TestWalletClassifyByTaint:
 
 
 # ===========================================================================
-# Wallet head tracking and incremental scan
+# Wallet incremental scan
 # ===========================================================================
 
-class TestWalletHeadTracking:
-    def test_head_is_none_on_new_wallet(self, keys):
-        """A freshly constructed wallet has no saved head."""
-        sk, pk = keys["alice"]
-        wallet = Wallet(sk, pk)
-        assert wallet.get_head() is None
-
-    def test_head_updated_after_scan(self, simple_chain, keys):
-        """After scanning, head equals the hash of the last block in the chain."""
-        alice_sk, alice_pk = keys["alice"]
-        wallet = Wallet(alice_sk, alice_pk)
-        wallet.scan_for_coins(simple_chain)
-        assert wallet.get_head() == compute_block_hash(simple_chain[-1])
-
+class TestWalletIncrementalScan:
     def test_incremental_scan_correct_results(self, simple_chain, keys):
         """
         Scanning a chain in two incremental steps must yield the same UTXOs
@@ -387,14 +374,14 @@ class TestWalletHeadTracking:
 
         assert sorted(u["txid"] for u in inc_result) == sorted(u["txid"] for u in full_result)
 
-    def test_missing_head_raises_value_error(self, simple_chain, keys):
+    def test_non_extension_chain_raises_value_error(self, simple_chain, keys):
         """
-        If the wallet's saved head is not found anywhere in the provided chain,
+        If the provided chain is not an extension of the previously scanned chain,
         scan_for_coins must raise ValueError.
         """
         alice_sk, alice_pk = keys["alice"]
         wallet = Wallet(alice_sk, alice_pk)
-        wallet.scan_for_coins(simple_chain)  # sets head to tip of simple_chain
+        wallet.scan_for_coins(simple_chain)
 
         # Build a completely different chain that shares no blocks.
         other_genesis = Block(
@@ -445,7 +432,7 @@ class TestWalletHeadTracking:
         # demonstrating that the implementation avoids rescanning old blocks.
         assert t_full > t_incremental * 10, (
             f"Full scan ({t_full:.4f}s) was not >10× slower than incremental "
-            f"({t_incremental:.4f}s). Did you implement head-based scanning?"
+            f"({t_incremental:.4f}s). Does your implementation avoid rescanning blocks the wallet has already processed?"
         )
 
 
@@ -479,15 +466,15 @@ class TestWalletTaintEfficiency:
 
         WHY THIS MATTERS: A naive implementation re-classifies every coin
         on every call by iterating the full chain and traversing each coin's
-        ancestry. An efficient implementation caches classification results
-        between calls. After the first call, every coin is already classified,
+        ancestry. An efficient implementation carries classification results
+        forward between calls. After the first call, every coin is already classified,
         and a call with an unchanged blocklist requires no chain traversal at all.
 
         HOW THE TEST WORKS:
           1. Build a 500-block chain where each block is a coinbase transaction
              paying Alice one coin. All 500 coins have no tainted ancestry, so
              the first classify call (with an empty blocklist) classifies every
-             coin as untainted and caches the result.
+             coin as untainted.
           2. Time a second call with the same (empty) blocklist. A correct
              implementation detects no change in the blocklist and does O(1)
              work regardless of chain length.
@@ -508,7 +495,7 @@ class TestWalletTaintEfficiency:
                 transaction=TransactionContents.from_dict({"inputs": [], "outputs": [{"value": 1, "recipient": alice_pk}]}),
             ))
 
-        # First call: classifies all 500 coins and caches the results.
+        # First call: classifies all 500 coins.
         wallet = Wallet(alice_sk, alice_pk)
         wallet.scan_for_coins(chain)
         wallet.classify_coins_by_taint(chain, set())
@@ -519,7 +506,7 @@ class TestWalletTaintEfficiency:
         wallet.classify_coins_by_taint(chain, set())
         t_smart = time.perf_counter() - t0
 
-        # Naive baseline (timed): fresh wallet with no cached state,
+        # Naive baseline (timed): fresh wallet with no prior classification,
         # must traverse the full 500-block chain from scratch.
         naive = Wallet(alice_sk, alice_pk)
         naive.scan_for_coins(chain)
@@ -579,7 +566,7 @@ class TestWalletTaintEfficiency:
             ))
 
         # First classify: Eve is on the blocklist but irrelevant to Alice's coins.
-        # Every coin is traversed, found untainted, and the result is cached.
+        # Every coin is traversed and found untainted.
         wallet = Wallet(alice_sk, alice_pk)
         wallet.scan_for_coins(chain)
         wallet.classify_coins_by_taint(chain, {eve_pk})
@@ -590,7 +577,7 @@ class TestWalletTaintEfficiency:
         wallet.classify_coins_by_taint(chain, set())
         t_smart = time.perf_counter() - t0
 
-        # Naive baseline: fresh wallet with no cached state, traverses the full chain.
+        # Naive baseline: fresh wallet with no prior classification, traverses the full chain.
         naive = Wallet(alice_sk, alice_pk)
         naive.scan_for_coins(chain)
         t0 = time.perf_counter()
@@ -669,7 +656,7 @@ class TestWalletTaintEfficiency:
 
         # First classify: Bob's coin is traced back through the Eve→Bob tx to
         # Eve's genesis output. Eve is blocklisted, so Bob's coin is tainted.
-        # There are zero untainted coins in Bob's wallet.
+        # Bob's wallet has zero untainted coins.
         wallet = Wallet(bob_sk, bob_pk)
         wallet.scan_for_coins(chain)
         wallet.classify_coins_by_taint(chain, {eve_pk})
@@ -680,7 +667,7 @@ class TestWalletTaintEfficiency:
         wallet.classify_coins_by_taint(chain, {eve_pk, unrelated_pk})
         t_smart = time.perf_counter() - t0
 
-        # Naive baseline: fresh wallet with no cached state, traverses the
+        # Naive baseline: fresh wallet with no prior classification, traverses the
         # full 502-block chain and Bob's coin's ancestry from scratch.
         naive = Wallet(bob_sk, bob_pk)
         naive.scan_for_coins(chain)

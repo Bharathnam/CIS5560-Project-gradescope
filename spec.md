@@ -218,7 +218,7 @@ Block(prev_hash: BlockHash | None, transaction: TransactionContents)
 Blockchain(blocks: list[Block])
 ```
 
-Each class provides `to_dict()` / `from_dict()` helpers for JSON serialization. The `chain_utils` hashing functions (`compute_block_hash`, `compute_txid`) accept the typed objects directly.
+Each class provides `to_dict()` / `from_dict()` helpers for JSON serialization. The `chain_utils` hashing functions (`compute_block_hash`, `compute_txid`) accept the typed objects directly. `Blockchain` supports Python indexing and slicing — `chain[i]` returns a `Block`, and `chain[i:]` returns a new `Blockchain` (not a plain list).
 
 The domain wrapper types (`PublicKey`, `SecretKey`, `TxID`, `BlockHash`, `Signature`, `Value`, `OutIndex`) enforce correct sizes at construction time and can be used anywhere their underlying primitive (`str` or `int`) is accepted.
 
@@ -266,6 +266,8 @@ This adversary's goal is to compromise wallet contents or otherwise exploit weak
 
 **Weak randomness and key reuse.** The adversary may look for patterns in how wallet files are generated — for example, if the same encryption parameters are reused across saves, ciphertext analysis may leak information. Each save must be independently randomized.
 
+**What the wallet adversary cannot do.** The wallet's job is to scan the blockchain, classify coins, and construct transactions — it does not participate in block validation. The wallet may assume that the chain it is given is internally valid (all transactions are properly authorized, hashes are correct, etc.). Checking chain validity is the miner's responsibility.
+
 ---
 
 ## 4. Function and File Responsibilities
@@ -305,7 +307,7 @@ Given a list of public keys (one per input, in input order), return `True` if `s
 
 The miner calls this method as a black box. It passes the public keys of the UTXO owners and trusts the result. Whether the authorization check provides genuine security is entirely determined by your design.
 
-`crypto_utils.py` provides `sign(secret_key_hex, message_bytes)` and `verify(public_key_hex, message_bytes, signature_hex)`. Both take `message_bytes: bytes`. `chain_utils.py` provides utilities for computing canonical hashes of transactions and blocks. Read the docstrings in both files carefully.
+`crypto_utils.py` provides `sign(secret_key_hex, message_bytes)` and `verify(public_key_hex, message_bytes, signature_hex)`. Both take `message_bytes: bytes`. `chain_utils.py` provides utilities for computing canonical hashes of transactions and blocks. Read the docstrings in both files carefully. Note that `compute_txid()` returns a hex string, not raw bytes — if you use it as signing input you will need to encode it first (e.g. `.encode("utf-8")` or `bytes.fromhex(...)`); either is fine as long as `authorize_tx` and `check_authorization` use the same encoding.
 
 ---
 
@@ -358,6 +360,8 @@ def append_block(self, signed_tx: Transaction, blocklist: set[PublicKey] | None 
 
 Validate the signed transaction, then append it to `self.chain` as a new block. The new block's `prev_hash` must equal `compute_block_hash(self.chain[-1])`. Only the `TransactionContents` is stored in the block — authorization data is not persisted to the chain.
 
+If `blocklist` is `None`, treat it as an empty set — no AML check is performed.
+
 If validation fails, raise `ValueError` and leave the chain and UTXO state entirely unchanged.
 
 ---
@@ -366,7 +370,15 @@ If validation fails, raise `ValueError` and leave the chain and UTXO state entir
 
 The `Wallet` class stores a secp256k1 keypair, scans the blockchain, and interacts with the miner on the user's behalf.
 
-The following methods are **already implemented** in the stub and must not be modified: `__init__`, `get_secret_key`, `get_public_key`, `get_head`. Your task is to implement the methods below.
+The following methods are **already implemented** in the stub and must not be modified: `__init__`, `get_secret_key`, `get_public_key`. Your task is to implement the methods below.
+
+**Wallet assumptions.** Your wallet may assume that any `Blockchain` it receives is internally valid — every block links correctly to its predecessor, every transaction is properly authorized, and UTXO references are consistent. You do not need to validate the chain.
+
+**Chain continuity.** `scan_for_coins` may be called more than once as the chain grows. On each call after the first, the provided chain must be an extension of the chain previously processed — that is, the new chain must be the old chain with zero or more additional blocks appended at the end; the previously seen blocks must still be there, unchanged, at the beginning. If the provided chain is not an extension of the previously processed chain, raise `ValueError`. Raising on a non-extension protects the wallet from accidentally mixing state from incompatible chains.
+
+**Calling convention.** `scan_for_coins` will always be called before `classify_coins_by_taint` or `create_transaction`. You may rely on this ordering.
+
+**Efficiency.** The grading suite tests that repeated calls do not redo work unnecessarily. `scan_for_coins` must process only new blocks on subsequent calls, not rescan the entire chain from genesis. `classify_coins_by_taint` must carry forward taint state between calls and avoid re-examining coins whose status has not changed.
 
 ---
 
@@ -387,7 +399,7 @@ Generate a fresh secp256k1 keypair and return a new `Wallet` instance. Use `keyg
 def save(self, passphrase: str) -> dict:
 ```
 
-Encrypt the wallet's key material with the given passphrase and return a wallet-file dict. The encrypted data must contain enough information to fully reconstruct the wallet in a new session.
+Encrypt the wallet's key material with the given passphrase and return a wallet-file dict. The encrypted data must contain enough information to fully reconstruct the wallet in a new session. A natural choice is to encrypt a JSON object containing at least the secret key; the public key can be re-derived from the secret key using `derive_public_key()` from `crypto_utils`, or you may store it explicitly. Whatever format you choose, `load()` must be able to reconstruct the keypair from it.
 
 The returned dict must match this format exactly:
 
@@ -431,9 +443,7 @@ Scan the blockchain and return the list of UTXOs currently owned by this wallet.
 
 An output is owned by this wallet if `output.recipient == self.get_public_key()`. An output is unspent if no later transaction in the chain claims it as an input.
 
-**Incremental scanning.** The wallet tracks a scan head (`self.get_head()`), which is the hash of the last block processed. On the first call, `get_head()` is `None` and scanning starts from genesis. On subsequent calls, only blocks after the saved head should be processed. If the saved head is set but is not found in the provided chain, raise `ValueError`. After scanning, update `self.head` to the hash of `chain[-1]`.
-
-Efficiency matters here. The grading suite tests that incremental scanning processes only new blocks, not the full chain. Design your implementation accordingly.
+**Repeated calls.** `scan_for_coins` may be called more than once as the chain grows. Each call must return the complete current UTXO set — not just the newly discovered outputs. If the provided chain is empty, return an empty list. On the first non-empty call, scan from genesis. On subsequent calls, if the provided chain is not an extension of the previously processed chain, raise `ValueError`. Be sure to consider your designs efficiency behavior when repeatedly called on a growing chain.
 
 ---
 
@@ -451,7 +461,7 @@ Classify each UTXO owned by this wallet as tainted or untainted given the blockl
 
 A UTXO is **tainted** if any output anywhere in its ancestry — found by recursively following inputs back through the chain to genesis — was ever paid to an address in `blocklist`.
 
-Efficiency matters here. The grading suite tests that repeated calls with the same or changing blocklist avoid redundant traversal work. Think carefully about what you can cache or precompute.
+Efficiency matters here. The grading suite tests that repeated calls with the same or changing blocklist avoid redundant traversal work. Think carefully about what taint state you can carry forward between calls.
 
 ---
 
@@ -463,7 +473,7 @@ def create_transaction(self, recipients: list[PublicKey], values: list[int]) -> 
 
 Construct and authorize a transaction that pays each recipient the corresponding value, funded from this wallet's currently known UTXOs.
 
-Call `scan_for_coins` before calling this method so the wallet knows which coins it controls. If the wallet's available balance is insufficient to cover the total requested value, raise `ValueError`. When inputs exceed the total payment, include a change output back to this wallet for the difference. Return a fully authorized `Transaction`.
+`scan_for_coins` will always be called before this method, so the wallet's UTXO set is up to date. If the wallet's available balance is insufficient to cover the total requested value, raise `ValueError`. When inputs exceed the total payment, include a change output back to this wallet for the difference. Return a fully authorized `Transaction`.
 
 ---
 
@@ -475,7 +485,7 @@ Call `scan_for_coins` before calling this method so the wallet knows which coins
 
 - **Transaction:** authorization round-trips, rejection of wrong keys, rejection of mismatched input counts.
 - **Miner:** chain initialization, UTXO availability, validation rules, block appending, spent-output removal, atomicity on failure.
-- **Wallet:** key generation, save/load round-trips, encrypted format requirements, coin detection, spent-output removal, head tracking, incremental scanning, taint classification, transaction construction.
+- **Wallet:** key generation, save/load round-trips, encrypted format requirements, coin detection, spent-output removal, repeated-call correctness on chain extensions, non-extension rejection, taint classification, transaction construction.
 
 Run the tests with:
 

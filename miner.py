@@ -37,6 +37,7 @@ class Miner:
 
         The new block's prev_hash must equal compute_block_hash(self.chain[-1]).
         Only the transaction is stored in the block — signatures are not persisted.
+        If blocklist is None, treat it as an empty set (no AML check).
         Raises ValueError (unchanged chain) if the transaction is invalid.
         """
         raise NotImplementedError

@@ -290,7 +290,7 @@ def aml_chain(keys, genesis_aml_block):
 
 
 # ---------------------------------------------------------------------------
-# Large-chain fixture for head-tracking / incremental-scan tests
+# Large-chain fixture for incremental-scan efficiency tests
 # ---------------------------------------------------------------------------
 
 @pytest.fixture(scope="session")
@@ -319,7 +319,7 @@ def large_chain_and_head(keys):
             transaction=TransactionContents.from_dict({"inputs": [], "outputs": []}),
         ))
 
-    pre_scan_chain = Blockchain(list(chain.blocks))  # snapshot: first N_FILLER blocks
+    pre_scan_chain = Blockchain(list(chain.blocks))  # snapshot: first N_FILLER blocks — a wallet can scan these to process a long chain prefix
 
     # Append one block that pays Alice 42 coins.
     new_tx = TransactionContents.from_dict({

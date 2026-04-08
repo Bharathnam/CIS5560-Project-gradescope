@@ -482,16 +482,15 @@ Tests should call wallet methods only and must not assume internal attribute nam
 Fixed public methods (pre-implemented in the stub, do not modify):
 - `get_secret_key() -> SecretKey`
 - `get_public_key() -> PublicKey`
-- `get_head() -> BlockHash | None`
 
 Any additional internal state (UTXO tracking, taint caching, blocklist tracking) is
 left entirely to the student.
 
 ---
 
-### `Wallet(secret_key, public_key, head=None)`
+### `Wallet(secret_key, public_key)`
 
-Direct constructor — accepts a known keypair and optional scan head.
+Direct constructor — accepts a known keypair.
 Provided so tests can build a wallet from known keys without encryption.
 
 ---
@@ -522,12 +521,10 @@ ciphertexts.
 
 Scan the blockchain **incrementally** and return this wallet's current UTXOs.
 
-- Uses the wallet's saved scan head (`get_head()`) to resume from the last
-  processed block. Scanning from scratch (when head is `None`) starts at genesis.
-- Locating the saved head must be **O(diff)**, not O(chain length), where diff is the
+- Resumes from the last processed block on repeated calls; processes only new blocks.
+- Locating the previously processed tip must be **O(diff)**, not O(chain length), where diff is the
   number of new blocks since the last scan.
-- Updates the saved scan head to `compute_block_hash(chain[-1])` after processing.
-- **Raises `ValueError`** if the saved head is set but not found anywhere in the chain.
+- **Raises `ValueError`** if the provided chain is not an extension of the previously processed chain.
 
 **Returns:** list of UTXO dicts. Each dict contains at least:
 `txid`, `out_idx`, `value`, `recipient`.
@@ -660,9 +657,9 @@ The reference wallet stores two pieces of internal state beyond the public API m
 
 ### `scan_for_coins`
 
-Searches backward from the chain tip to locate `self.head` (O(diff)). Processes only
+Searches backward from the chain tip to locate the previously seen tip (O(diff)). Processes only
 unseen blocks: adds outputs matching `self.public_key` as `taint="unknown"`, removes
-spent outpoints. Updates `self.head` to the new tip.
+spent outpoints. Records the new tip for subsequent incremental calls.
 
 ### `classify_coins_by_taint`
 
@@ -764,7 +761,7 @@ by `conftest.py`; no pre-generated chain files are required.
 **All tests are behavioral.** No test probes internal data structure choices (e.g., how
 the UTXO set is keyed, what attribute names the student uses for internal state). Tests
 call public methods and assert on return values, raised exceptions, and observable
-side-effects (e.g., `len(miner.chain)`, `wallet.get_head()`).
+side-effects (e.g., `len(miner.chain)`).
 
 **The conftest and grading tests use the student's own `Transaction.authorize_tx()` to
 build all test chains.** This means a broken `Transaction` will cause all Miner
@@ -939,10 +936,8 @@ All tests call `wallet.scan_for_coins(chain)` first, then `wallet.classify_coins
 
 | Test | Property verified |
 |------|-------------------|
-| `test_head_is_none_on_new_wallet` | Freshly constructed wallet has `get_head() is None` |
-| `test_head_updated_after_scan` | `wallet.get_head()` equals `compute_block_hash(chain[-1])` after scan |
 | `test_incremental_scan_correct_results` | Scanning in two steps yields the same UTXOs as one full scan |
-| `test_missing_head_raises_value_error` | `ValueError` raised if saved head is not found in chain |
+| `test_non_extension_chain_raises_value_error` | `ValueError` raised if chain is not an extension of previously processed chain |
 | `test_incremental_scan_significantly_faster` | Incremental scan of 1 new block is ≥10× faster than full scan of 501-block chain, demonstrating O(diff) head search |
 
 #### `TestWalletTaintEfficiency` (3 tests)
@@ -1043,8 +1038,7 @@ from signed_transaction import SignedTransaction
 | `test_utxo_txid_and_out_idx_are_correct` | `txid` matches `compute_txid`; `out_idx` matches output position |
 | `test_no_coins_found_for_unrelated_key` | Key not in chain → empty list |
 | `test_spent_coin_not_returned` | Consumed output absent; recipient's new coin present |
-| `test_head_is_none_before_scan` | `wallet.get_head() is None` on construction |
-| `test_head_updated_after_scan` | `wallet.get_head()` equals `compute_block_hash(chain[-1])` |
+| `test_non_extension_chain_raises` | `ValueError` raised when second call receives a non-extension chain |
 | `test_incremental_scan_gives_same_result_as_full_scan` | Two-step scan yields same UTXO set as one-pass scan |
 
 #### `TestWalletClassifyByTaint` (7 tests)
