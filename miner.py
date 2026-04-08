@@ -1,6 +1,10 @@
 from __future__ import annotations
 
-from models import Block, Blockchain, Transaction
+from models import Block, Blockchain, PublicKey
+
+from chain_utils import compute_block_hash, compute_txid
+
+from transaction import Transaction
 
 
 class Miner:
@@ -14,7 +18,7 @@ class Miner:
     def __init__(self, genesis_block: Block) -> None:
         raise NotImplementedError
 
-    def validate_transaction(self, signed_tx, blocklist: set[str]) -> None:
+    def validate_transaction(self, signed_tx: Transaction, blocklist: set[PublicKey]) -> None:
         """
         Validate a signed transaction against the current UTXO set.
 
@@ -27,7 +31,7 @@ class Miner:
         """
         raise NotImplementedError
 
-    def append_block(self, signed_tx, blocklist: set[str] | None = None) -> None:
+    def append_block(self, signed_tx: Transaction, blocklist: set[PublicKey] | None = None) -> None:
         """
         Validate signed_tx and, if valid, append a new Block to self.chain.
 

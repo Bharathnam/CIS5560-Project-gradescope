@@ -2,10 +2,10 @@
 tests/test_miner.py — Unit and integration tests for miner.py.
 
 Tests are written against the student-facing API (miner.py).
-Chain fixtures are built using the student's own SignedTransaction.signtx(),
-so these tests also exercise the student's signing implementation end-to-end.
-The miner is expected to treat signature validation as a black box by calling
-signed_tx.check_signature() — tests here verify only that property.
+Chain fixtures are built using the student's own Transaction.authorize_tx(),
+so these tests also exercise the student's authorization implementation end-to-end.
+The miner is expected to treat authorization as a black box by calling
+signed_tx.check_authorization() — tests here verify only that property.
 """
 
 import pytest
@@ -14,9 +14,7 @@ from crypto_utils import keygen
 from chain_utils import compute_txid, compute_block_hash
 
 from miner import Miner
-
-from signed_transaction import SignedTransaction
-from models import Block, Transaction
+from models import Block, TransactionContents
 from tests.conftest import _make_signed_tx
 
 
@@ -59,7 +57,7 @@ class TestMinerInit:
         """A genesis block with one output makes exactly that output spendable."""
         alice_sk, alice_pk = keys["alice"]
         bob_pk = keys["bob"][1]
-        tx = Transaction.from_dict({
+        tx = TransactionContents.from_dict({
             "inputs": [],
             "outputs": [{"value": 999, "recipient": alice_pk}],
         })
@@ -152,16 +150,12 @@ class TestMinerValidateTransaction:
         miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        # Build tx with same input twice.  Duplicate check fires before sig check,
-        # so the signatures content does not matter here.
-        tx = Transaction.from_dict({
-            "inputs": [
-                {"prev_txid": g_txid, "prev_out_idx": 0},
-                {"prev_txid": g_txid, "prev_out_idx": 0},
-            ],
-            "outputs": [{"value": 200, "recipient": bob_pk}],
-        })
-        signed_tx = SignedTransaction(tx, ["aa", "aa"])
+        # Build tx with same input twice.  Duplicate check fires before authorization check.
+        alice_sk = keys["alice"][0]
+        signed_tx = _make_signed_tx(
+            [(g_txid, 0, alice_sk), (g_txid, 0, alice_sk)],
+            [{"value": 200, "recipient": bob_pk}],
+        )
         with pytest.raises(ValueError):
             miner.validate_transaction(signed_tx, set())
 
@@ -178,18 +172,17 @@ class TestMinerValidateTransaction:
         with pytest.raises(ValueError):
             miner.validate_transaction(tx, set())
 
-    def test_bad_signature_rejected(self, genesis_block, keys):
-        alice_sk = keys["alice"][0]
+    def test_bad_authorization_rejected(self, genesis_block, keys):
         bob_pk   = keys["bob"][1]
         miner = Miner(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx(
-            [(g_txid, 0, alice_sk)],
+        # Sign Alice's UTXO with a completely unrelated key — authorization must fail.
+        wrong_sk, _ = keygen()
+        corrupt = _make_signed_tx(
+            [(g_txid, 0, wrong_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
-        # Replace signatures with garbage, keep the same transaction.
-        corrupt = SignedTransaction(tx.transaction, ["deadbeef" * 16])
         with pytest.raises(ValueError):
             miner.validate_transaction(corrupt, set())
 

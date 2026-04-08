@@ -22,29 +22,67 @@ from typing import Iterable
 class PublicKey(str):
     """A compressed secp256k1 public key, hex-encoded (66 characters / 33 bytes)."""
 
+    def __new__(cls, value: str) -> "PublicKey":
+        if len(value) != 66:
+            raise ValueError(
+                f"PublicKey must be 66 hex characters (33 bytes); got {len(value)}"
+            )
+        return super().__new__(cls, value)
+
 
 class SecretKey(str):
     """A secp256k1 private scalar, hex-encoded (64 characters / 32 bytes)."""
 
+    def __new__(cls, value: str) -> "SecretKey":
+        if len(value) != 64:
+            raise ValueError(
+                f"SecretKey must be 64 hex characters (32 bytes); got {len(value)}"
+            )
+        return super().__new__(cls, value)
+
 
 class Signature(str):
-    """A DER-encoded ECDSA signature, hex-encoded."""
+    """A DER-encoded ECDSA signature, hex-encoded (variable length)."""
 
 
 class TxID(str):
-    """A SHA-256 transaction ID, hex-encoded (64 characters)."""
+    """A SHA-256 transaction ID, hex-encoded (64 characters / 32 bytes)."""
+
+    def __new__(cls, value: str) -> "TxID":
+        if len(value) != 64:
+            raise ValueError(
+                f"TxID must be 64 hex characters (32 bytes); got {len(value)}"
+            )
+        return super().__new__(cls, value)
 
 
 class BlockHash(str):
-    """A SHA-256 block hash, hex-encoded (64 characters)."""
+    """A SHA-256 block hash, hex-encoded (64 characters / 32 bytes)."""
+
+    def __new__(cls, value: str) -> "BlockHash":
+        if len(value) != 64:
+            raise ValueError(
+                f"BlockHash must be 64 hex characters (32 bytes); got {len(value)}"
+            )
+        return super().__new__(cls, value)
 
 
 class Value(int):
     """A coin amount (non-negative integer)."""
 
+    def __new__(cls, value: int) -> "Value":
+        if value < 0:
+            raise ValueError(f"Value must be non-negative; got {value}")
+        return super().__new__(cls, value)
+
 
 class OutIndex(int):
     """An output index within a transaction (non-negative integer)."""
+
+    def __new__(cls, value: int) -> "OutIndex":
+        if value < 0:
+            raise ValueError(f"OutIndex must be non-negative; got {value}")
+        return super().__new__(cls, value)
 
 
 # ---------------------------------------------------------------------------
@@ -88,8 +126,8 @@ class TxOutput:
 
 
 @dataclass
-class Transaction:
-    """A transaction with one or more inputs and one or more outputs."""
+class TransactionContents:
+    """The unsigned contents of a transaction: inputs and outputs."""
 
     inputs: list[TxInput]
     outputs: list[TxOutput]
@@ -101,7 +139,7 @@ class Transaction:
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "Transaction":
+    def from_dict(cls, data: dict) -> "TransactionContents":
         return cls(
             inputs=[TxInput.from_dict(inp) for inp in data.get("inputs", [])],
             outputs=[TxOutput.from_dict(out) for out in data.get("outputs", [])],
@@ -113,7 +151,7 @@ class Block:
     """A block in the chain, linking to the previous block via prev_hash."""
 
     prev_hash: BlockHash | None
-    transaction: Transaction
+    transaction: TransactionContents
 
     def to_dict(self) -> dict:
         return {
@@ -126,7 +164,7 @@ class Block:
         ph = data.get("prev_hash")
         return cls(
             prev_hash=BlockHash(ph) if ph is not None else None,
-            transaction=Transaction.from_dict(data["transaction"]),
+            transaction=TransactionContents.from_dict(data["transaction"]),
         )
 
 
@@ -163,4 +201,3 @@ class Blockchain:
     @classmethod
     def from_list(cls, blocks: Iterable[dict]) -> "Blockchain":
         return cls([Block.from_dict(block) for block in blocks])
-

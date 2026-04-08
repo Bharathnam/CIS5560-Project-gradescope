@@ -33,17 +33,17 @@ if os.path.isdir(_solutions_dir):
     # pytest's prepend import mode can shadow them with project-root stubs.
     import wallet            # noqa: F401, E402
     import miner             # noqa: F401, E402
-    import signed_transaction  # noqa: F401, E402
+    import transaction       # noqa: F401, E402
 
 from crypto_utils import keygen
 from chain_utils import compute_txid, compute_block_hash
-from models import Block, Blockchain, Transaction
+from models import Block, Blockchain, TransactionContents
 
 # Chain building uses the student's own signing implementation.
-# This means the conftest fixtures exercise the student's SignedTransaction
-# end-to-end: signtx is called to build the chain, and the miner
-# calls check_signature() as a black box when validating transactions.
-from signed_transaction import SignedTransaction
+# This means the conftest fixtures exercise the student's Transaction
+# end-to-end: authorize_tx is called to build the chain, and the miner
+# calls check_authorization() as a black box when validating transactions.
+from transaction import Transaction
 
 
 # ---------------------------------------------------------------------------
@@ -52,14 +52,14 @@ from signed_transaction import SignedTransaction
 
 def _make_signed_tx(inputs_info, outputs):
     """
-    Build and sign a transaction using the student's SignedTransaction.signtx().
+    Build and sign a transaction using the student's Transaction.authorize_tx().
 
     inputs_info: [(prev_txid, prev_out_idx, secret_key_hex), ...]
     outputs:     [{"value": int, "recipient": pk_hex}, ...]
 
-    Returns a SignedTransaction.
+    Returns a Transaction.
     """
-    tx = Transaction.from_dict({
+    tx = TransactionContents.from_dict({
         "inputs": [
             {"prev_txid": txid, "prev_out_idx": idx}
             for txid, idx, _ in inputs_info
@@ -67,14 +67,14 @@ def _make_signed_tx(inputs_info, outputs):
         "outputs": outputs,
     })
     secret_keys = [sk for _, _, sk in inputs_info]
-    return SignedTransaction.signtx(tx, secret_keys)
+    return Transaction.authorize_tx(tx, secret_keys)
 
 
 def _append_block(chain, signed_tx):
     """
     Append a signed transaction as a new block.
 
-    Accepts a SignedTransaction and stores only the transaction (without
+    Accepts a Transaction and stores only the transaction contents (without
     signatures) in the block.
     """
     prev_hash = compute_block_hash(chain[-1])
@@ -121,7 +121,7 @@ def genesis_block(keys):
 
     Block(
         prev_hash=None,
-        transaction=Transaction(
+        transaction=TransactionContents(
             inputs=[],
             outputs=[
                 TxOutput(value=100, recipient=alice_pk),
@@ -132,7 +132,7 @@ def genesis_block(keys):
     """
     alice_pk = keys["alice"][1]
     bob_pk   = keys["bob"][1]
-    tx = Transaction.from_dict({
+    tx = TransactionContents.from_dict({
         "inputs": [],
         "outputs": [
             {"value": 100, "recipient": alice_pk},
@@ -149,7 +149,7 @@ def genesis_aml_block(keys):
     """
     alice_pk = keys["alice"][1]
     eve_pk   = keys["eve"][1]
-    tx = Transaction.from_dict({
+    tx = TransactionContents.from_dict({
         "inputs": [],
         "outputs": [
             {"value": 100, "recipient": alice_pk},
@@ -309,20 +309,20 @@ def large_chain_and_head(keys):
     alice_pk = keys["alice"][1]
 
     N_FILLER = 500
-    empty_tx = Transaction.from_dict({"inputs": [], "outputs": []})
+    empty_tx = TransactionContents.from_dict({"inputs": [], "outputs": []})
     genesis = Block(prev_hash=None, transaction=empty_tx)
     chain = Blockchain([genesis])
     for _ in range(N_FILLER - 1):
         prev_hash = compute_block_hash(chain[-1])
         chain.append(Block(
             prev_hash=prev_hash,
-            transaction=Transaction.from_dict({"inputs": [], "outputs": []}),
+            transaction=TransactionContents.from_dict({"inputs": [], "outputs": []}),
         ))
 
     pre_scan_chain = Blockchain(list(chain.blocks))  # snapshot: first N_FILLER blocks
 
     # Append one block that pays Alice 42 coins.
-    new_tx = Transaction.from_dict({
+    new_tx = TransactionContents.from_dict({
         "inputs": [],
         "outputs": [{"value": 42, "recipient": alice_pk}],
     })

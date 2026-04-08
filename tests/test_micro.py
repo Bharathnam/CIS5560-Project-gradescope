@@ -4,39 +4,39 @@ tests/test_micro.py — Micro test suite for student self-checking.
 Run with:
     pytest tests/test_micro.py -v
 
-These tests cover the core happy paths and a small number of error cases for
-SignedTransaction, Wallet, and Miner. They are intentionally simple: no timing
-measurements, no edge-case chains, no hidden fixtures. Each test is fully
-self-contained so you can read exactly what is being built and what is being
-asserted.
+These tests cover the core correctness behaviors of Transaction, Miner, and
+Wallet. They are intentionally direct: no timing measurements, no edge-case
+chains, no hidden fixtures. Each test is fully self-contained so you can read
+exactly what is being built and what is being asserted.
 
 Passing every test here does not guarantee a full grade — the complete grading
-suite is larger and tests more scenarios — but failing any test here means
-something fundamental is broken.
+suite is larger and tests additional scenarios including security and efficiency
+properties — but failing any test here means something fundamental is broken.
 
 How this file is structured
 ───────────────────────────
   SECTION 1 — Shared helpers (build a tiny chain)
-  SECTION 2 — SignedTransaction: signing and verification   ← Phase 1
+  SECTION 2 — Transaction: authorization and verification
   SECTION 3 — Wallet: create / save / load
   SECTION 4 — Wallet: scan_for_coins
   SECTION 5 — Wallet: classify_coins_by_taint
-  SECTION 6 — Miner: construction and UTXO initialisation   ← Phase 2
+  SECTION 6 — Miner: construction and UTXO initialisation
   SECTION 7 — Miner: validate_transaction
   SECTION 8 — Miner: append_block
+  SECTION 9 — Wallet: create_transaction
 """
 
 import pytest
 
-# ── Change these imports to point at YOUR submission files ────────────────────
-from wallet              import Wallet
-from miner               import Miner
-from signed_transaction  import SignedTransaction
-# ─────────────────────────────────────────────────────────────────────────────
+# These import from your submission files in the project root.
+# No changes needed here.
+from wallet      import Wallet
+from miner       import Miner
+from transaction import Transaction
 
 from crypto_utils import keygen
 from chain_utils  import compute_txid, compute_block_hash
-from models       import Block, Blockchain, Transaction
+from models       import Block, Blockchain, TransactionContents
 
 
 # =============================================================================
@@ -45,14 +45,14 @@ from models       import Block, Blockchain, Transaction
 
 def _make_signed_tx(inputs_info, outputs):
     """
-    Build and sign a transaction using SignedTransaction.signtx().
+    Build and authorize a transaction using Transaction.authorize_tx().
 
     inputs_info: list of (prev_txid: str, prev_out_idx: int, secret_key: str)
     outputs:     list of {"value": int, "recipient": pk_hex}
 
-    Returns a SignedTransaction.
+    Returns a Transaction.
     """
-    tx = Transaction.from_dict({
+    tx = TransactionContents.from_dict({
         "inputs": [
             {"prev_txid": txid, "prev_out_idx": idx}
             for txid, idx, _ in inputs_info
@@ -60,7 +60,7 @@ def _make_signed_tx(inputs_info, outputs):
         "outputs": outputs,
     })
     secret_keys = [sk for _, _, sk in inputs_info]
-    return SignedTransaction.signtx(tx, secret_keys)
+    return Transaction.authorize_tx(tx, secret_keys)
 
 
 def _make_genesis(outputs):
@@ -69,7 +69,7 @@ def _make_genesis(outputs):
 
     outputs: list of {"value": int, "recipient": pk_hex}
     """
-    tx = Transaction.from_dict({"inputs": [], "outputs": outputs})
+    tx = TransactionContents.from_dict({"inputs": [], "outputs": outputs})
     return Block(prev_hash=None, transaction=tx)
 
 
@@ -77,7 +77,7 @@ def _append_block(chain, signed_tx):
     """
     Append a signed transaction as a new block and return the updated chain.
 
-    Only the transaction is stored; signatures are not persisted.
+    Only the transaction contents are stored; signatures are not persisted.
     """
     prev_hash = compute_block_hash(chain[-1])
     chain.append(Block(prev_hash=prev_hash, transaction=signed_tx.transaction))
@@ -85,84 +85,55 @@ def _append_block(chain, signed_tx):
 
 
 # =============================================================================
-# SECTION 2 — SignedTransaction: signing and verification
+# SECTION 2 — Transaction: authorization and verification
 # =============================================================================
 
-class TestSignedTransaction:
+class TestTransaction:
     """
-    Phase 1 tests for SignedTransaction.
+    Tests for Transaction: authorization and verification.
 
     Passing these tests confirms that:
-      - signtx() produces a SignedTransaction
-      - check_signature() accepts a validly signed transaction
-      - check_signature() rejects an obviously invalid/corrupt signature list
+      - authorize_tx() produces a Transaction
+      - check_authorization() accepts a validly authorized transaction
+      - check_authorization() rejects an obviously invalid/corrupt authorization
 
-    These tests do NOT prescribe which signing algorithm you use.
+    These tests do NOT prescribe which authorization scheme you use.
     """
 
-    def test_signtx_returns_signed_transaction(self):
-        """signtx must return a SignedTransaction instance."""
+    def test_authorize_tx_returns_transaction(self):
+        """authorize_tx must return a Transaction instance."""
         sk, pk = keygen()
         recipient_pk = keygen()[1]
         genesis = _make_genesis([{"value": 100, "recipient": pk}])
         g_txid = compute_txid(genesis.transaction)
-        tx = Transaction.from_dict({
+        tx = TransactionContents.from_dict({
             "inputs":  [{"prev_txid": g_txid, "prev_out_idx": 0}],
             "outputs": [{"value": 100, "recipient": recipient_pk}],
         })
-        result = SignedTransaction.signtx(tx, [sk])
-        assert isinstance(result, SignedTransaction)
+        result = Transaction.authorize_tx(tx, [sk])
+        assert isinstance(result, Transaction)
 
-    def test_signtx_preserves_transaction(self):
-        """The transaction field of the returned SignedTransaction must match the input."""
+    def test_authorize_tx_preserves_transaction(self):
+        """The transaction field of the returned Transaction must match the input."""
         sk, pk = keygen()
         recipient_pk = keygen()[1]
         genesis = _make_genesis([{"value": 50, "recipient": pk}])
         g_txid = compute_txid(genesis.transaction)
-        tx = Transaction.from_dict({
+        tx = TransactionContents.from_dict({
             "inputs":  [{"prev_txid": g_txid, "prev_out_idx": 0}],
             "outputs": [{"value": 50, "recipient": recipient_pk}],
         })
-        signed_tx = SignedTransaction.signtx(tx, [sk])
+        signed_tx = Transaction.authorize_tx(tx, [sk])
         assert signed_tx.transaction.inputs[0].prev_txid    == g_txid
         assert signed_tx.transaction.inputs[0].prev_out_idx == 0
         assert signed_tx.transaction.outputs[0].value       == 50
         assert signed_tx.transaction.outputs[0].recipient   == recipient_pk
 
-    def test_signtx_signatures_has_one_entry_per_input(self):
-        """signatures must contain exactly one entry per input."""
-        sk, pk = keygen()
-        recipient_pk = keygen()[1]
-        genesis = _make_genesis([
-            {"value": 60, "recipient": pk},
-            {"value": 40, "recipient": pk},
-        ])
-        g_txid = compute_txid(genesis.transaction)
-        tx = Transaction.from_dict({
-            "inputs": [
-                {"prev_txid": g_txid, "prev_out_idx": 0},
-                {"prev_txid": g_txid, "prev_out_idx": 1},
-            ],
-            "outputs": [{"value": 100, "recipient": recipient_pk}],
-        })
-        signed_tx = SignedTransaction.signtx(tx, [sk, sk])
-        assert len(signed_tx.signatures) == 2
-
-    def test_check_signature_accepts_valid_signature(self):
-        """check_signature must return True for a correctly signed transaction."""
-        sk, pk = keygen()
-        recipient_pk = keygen()[1]
-        genesis = _make_genesis([{"value": 100, "recipient": pk}])
-        g_txid = compute_txid(genesis.transaction)
-        tx = Transaction.from_dict({
-            "inputs":  [{"prev_txid": g_txid, "prev_out_idx": 0}],
-            "outputs": [{"value": 100, "recipient": recipient_pk}],
-        })
-        signed_tx = SignedTransaction.signtx(tx, [sk])
-        assert signed_tx.check_signature([pk]) is True
-
-    def test_check_signature_accepts_multi_input(self):
-        """check_signature must work correctly for a transaction with multiple inputs."""
+    def test_authorize_tx_multi_input_authorized_correctly(self):
+        """
+        A transaction with multiple inputs authorized by the correct keys must
+        pass check_authorization for those same keys.
+        """
         sk_a, pk_a = keygen()
         sk_b, pk_b = keygen()
         recipient_pk = keygen()[1]
@@ -171,34 +142,69 @@ class TestSignedTransaction:
             {"value": 40, "recipient": pk_b},
         ])
         g_txid = compute_txid(genesis.transaction)
-        tx = Transaction.from_dict({
+        tx = TransactionContents.from_dict({
             "inputs": [
                 {"prev_txid": g_txid, "prev_out_idx": 0},
                 {"prev_txid": g_txid, "prev_out_idx": 1},
             ],
             "outputs": [{"value": 100, "recipient": recipient_pk}],
         })
-        signed_tx = SignedTransaction.signtx(tx, [sk_a, sk_b])
-        assert signed_tx.check_signature([pk_a, pk_b]) is True
+        signed_tx = Transaction.authorize_tx(tx, [sk_a, sk_b])
+        assert signed_tx.check_authorization([pk_a, pk_b]) is True
 
-    def test_check_signature_rejects_corrupted_signatures(self):
-        """
-        Replacing all signatures with clearly invalid data must cause
-        check_signature to return False.
-        """
+    def test_check_authorization_accepts_valid_signature(self):
+        """check_authorization must return True for a correctly authorized transaction."""
         sk, pk = keygen()
         recipient_pk = keygen()[1]
         genesis = _make_genesis([{"value": 100, "recipient": pk}])
         g_txid = compute_txid(genesis.transaction)
-        tx = Transaction.from_dict({
+        tx = TransactionContents.from_dict({
             "inputs":  [{"prev_txid": g_txid, "prev_out_idx": 0}],
             "outputs": [{"value": 100, "recipient": recipient_pk}],
         })
-        signed_tx = SignedTransaction.signtx(tx, [sk])
-        corrupt = SignedTransaction(signed_tx.transaction, ["notasignature"])
-        assert corrupt.check_signature([pk]) is False
+        signed_tx = Transaction.authorize_tx(tx, [sk])
+        assert signed_tx.check_authorization([pk]) is True
 
-    def test_check_signature_rejects_wrong_public_key(self):
+    def test_check_authorization_accepts_multi_input(self):
+        """check_authorization must work correctly for a transaction with multiple inputs."""
+        sk_a, pk_a = keygen()
+        sk_b, pk_b = keygen()
+        recipient_pk = keygen()[1]
+        genesis = _make_genesis([
+            {"value": 60, "recipient": pk_a},
+            {"value": 40, "recipient": pk_b},
+        ])
+        g_txid = compute_txid(genesis.transaction)
+        tx = TransactionContents.from_dict({
+            "inputs": [
+                {"prev_txid": g_txid, "prev_out_idx": 0},
+                {"prev_txid": g_txid, "prev_out_idx": 1},
+            ],
+            "outputs": [{"value": 100, "recipient": recipient_pk}],
+        })
+        signed_tx = Transaction.authorize_tx(tx, [sk_a, sk_b])
+        assert signed_tx.check_authorization([pk_a, pk_b]) is True
+
+    def test_check_authorization_rejects_wrong_signer(self):
+        """
+        A transaction authorized by a key that does not belong to the UTXO
+        owner must cause check_authorization to return False when the correct
+        owner's public key is supplied.
+        """
+        _, pk = keygen()
+        wrong_sk, _ = keygen()
+        recipient_pk = keygen()[1]
+        genesis = _make_genesis([{"value": 100, "recipient": pk}])
+        g_txid = compute_txid(genesis.transaction)
+        tx = TransactionContents.from_dict({
+            "inputs":  [{"prev_txid": g_txid, "prev_out_idx": 0}],
+            "outputs": [{"value": 100, "recipient": recipient_pk}],
+        })
+        # Authorize with the wrong secret key.
+        bad_tx = Transaction.authorize_tx(tx, [wrong_sk])
+        assert bad_tx.check_authorization([pk]) is False
+
+    def test_check_authorization_rejects_wrong_public_key(self):
         """
         Verifying against a public key that does not match the signer must
         return False.
@@ -208,27 +214,30 @@ class TestSignedTransaction:
         recipient_pk = keygen()[1]
         genesis = _make_genesis([{"value": 100, "recipient": pk}])
         g_txid = compute_txid(genesis.transaction)
-        tx = Transaction.from_dict({
+        tx = TransactionContents.from_dict({
             "inputs":  [{"prev_txid": g_txid, "prev_out_idx": 0}],
             "outputs": [{"value": 100, "recipient": recipient_pk}],
         })
-        signed_tx = SignedTransaction.signtx(tx, [sk])
+        signed_tx = Transaction.authorize_tx(tx, [sk])
         # Verify with the wrong public key
-        assert signed_tx.check_signature([other_pk]) is False
+        assert signed_tx.check_authorization([other_pk]) is False
 
-    def test_check_signature_rejects_empty_signature_list(self):
-        """An empty signature list for a non-empty-input transaction must return False."""
+    def test_check_authorization_rejects_mismatched_owner_count(self):
+        """
+        Supplying no input owners (empty list) for a transaction with one input
+        must cause check_authorization to return False.
+        """
         sk, pk = keygen()
         recipient_pk = keygen()[1]
         genesis = _make_genesis([{"value": 100, "recipient": pk}])
         g_txid = compute_txid(genesis.transaction)
-        tx = Transaction.from_dict({
+        tx = TransactionContents.from_dict({
             "inputs":  [{"prev_txid": g_txid, "prev_out_idx": 0}],
             "outputs": [{"value": 100, "recipient": recipient_pk}],
         })
-        signed_tx = SignedTransaction.signtx(tx, [sk])
-        empty_sig = SignedTransaction(signed_tx.transaction, [])
-        assert empty_sig.check_signature([pk]) is False
+        signed_tx = Transaction.authorize_tx(tx, [sk])
+        # Passing zero input owners for a one-input transaction must be rejected.
+        assert signed_tx.check_authorization([]) is False
 
 
 # =============================================================================
@@ -740,7 +749,7 @@ class TestMinerValidateTransaction:
 
       • Non-existent input (the referenced UTXO does not exist)
       • Already-spent input (the UTXO has been consumed by a previous tx)
-      • Bad signature (check_signature returns False)
+      • Bad authorization (check_authorization returns False)
       • Value mismatch (sum of outputs ≠ sum of inputs)
       • AML violation (any output is paid to a blocklisted address)
       • Duplicate inputs (same UTXO referenced more than once)
@@ -758,7 +767,7 @@ class TestMinerValidateTransaction:
         return miner, g_txid, alice_sk, alice_pk, bob_pk
 
     def test_valid_transaction_passes(self):
-        """A correctly signed, balanced transaction must not raise."""
+        """A correctly authorized, balanced transaction must not raise."""
         miner, g_txid, alice_sk, _, bob_pk = self._setup()
         signed_tx = _make_signed_tx(
             [(g_txid, 0, alice_sk)],
@@ -777,17 +786,17 @@ class TestMinerValidateTransaction:
         with pytest.raises(ValueError):
             miner.validate_transaction(signed_tx, set())
 
-    def test_bad_signature_rejected(self):
-        """A SignedTransaction with an invalid signature list must raise ValueError."""
-        miner, g_txid, alice_sk, _, bob_pk = self._setup()
+    def test_bad_authorization_rejected(self):
+        """A transaction authorized by the wrong secret key must raise ValueError."""
+        miner, g_txid, _, _, bob_pk = self._setup()
+        wrong_sk, _ = keygen()
+        # Sign with a key that does not own the UTXO.
         signed_tx = _make_signed_tx(
-            [(g_txid, 0, alice_sk)],
+            [(g_txid, 0, wrong_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
-        # Replace signatures with garbage
-        corrupt = SignedTransaction(signed_tx.transaction, ["deadbeef" * 16])
         with pytest.raises(ValueError):
-            miner.validate_transaction(corrupt, set())
+            miner.validate_transaction(signed_tx, set())
 
     def test_wrong_signer_rejected(self):
         """Signing with the wrong private key (not the UTXO owner) must raise ValueError."""
@@ -843,16 +852,13 @@ class TestMinerValidateTransaction:
 
     def test_duplicate_inputs_rejected(self):
         """Using the same UTXO twice in one transaction must raise ValueError."""
-        miner, g_txid, _, _, bob_pk = self._setup()
-        tx = Transaction.from_dict({
-            "inputs": [
-                {"prev_txid": g_txid, "prev_out_idx": 0},
-                {"prev_txid": g_txid, "prev_out_idx": 0},
-            ],
-            "outputs": [{"value": 200, "recipient": bob_pk}],
-        })
-        # Duplicate check must fire before signature check, so dummy sigs are fine.
-        signed_tx = SignedTransaction(tx, ["aa", "aa"])
+        miner, g_txid, alice_sk, _, bob_pk = self._setup()
+        # Authorize the duplicate-input tx with the correct key — the miner must
+        # still reject it regardless of whether authorization appears to pass.
+        signed_tx = _make_signed_tx(
+            [(g_txid, 0, alice_sk), (g_txid, 0, alice_sk)],
+            [{"value": 200, "recipient": bob_pk}],
+        )
         with pytest.raises(ValueError):
             miner.validate_transaction(signed_tx, set())
 
@@ -991,3 +997,169 @@ class TestMinerAppendBlock:
         )
         with pytest.raises(ValueError):
             miner.append_block(signed_tx2)  # double-spend — must fail
+
+
+# =============================================================================
+# SECTION 9 — Wallet: create_transaction
+# =============================================================================
+
+class TestWalletCreateTransaction:
+    """
+    Wallet.create_transaction(recipients, values) selects UTXOs owned by this
+    wallet, builds a balanced transaction paying each recipient the specified
+    value, adds change back to the wallet when needed, authorizes it using the
+    wallet's own key, and returns the Transaction.
+
+    Call scan_for_coins before create_transaction so the wallet has a UTXO set.
+    """
+
+    def _funded_wallet(self, value=100):
+        """
+        Return (wallet, chain, genesis_txid) where the wallet owns one UTXO
+        worth `value` coins after scanning the chain.
+        """
+        sk, pk = keygen()
+        genesis = _make_genesis([{"value": value, "recipient": pk}])
+        chain = Blockchain([genesis])
+        wallet = Wallet(sk, pk)
+        wallet.scan_for_coins(chain)
+        return wallet, chain, compute_txid(genesis.transaction)
+
+    # ── Return type and structure ────────────────────────────────────────────
+
+    def test_returns_transaction_instance(self):
+        """create_transaction must return a Transaction."""
+        wallet, _, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        result = wallet.create_transaction([recipient_pk], [100])
+        assert isinstance(result, Transaction)
+
+    def test_transaction_contents_preserved(self):
+        """The returned Transaction must carry a TransactionContents."""
+        wallet, _, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [100])
+        assert isinstance(tx.transaction, TransactionContents)
+
+    # ── Single-recipient payment ─────────────────────────────────────────────
+
+    def test_single_recipient_output_present(self):
+        """The recipient must appear in the transaction outputs."""
+        wallet, _, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [60])
+        recipients_in_tx = [o.recipient for o in tx.transaction.outputs]
+        assert recipient_pk in recipients_in_tx
+
+    def test_single_recipient_correct_value(self):
+        """The recipient's output value must match the requested amount."""
+        wallet, _, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [60])
+        recipient_output = next(
+            o for o in tx.transaction.outputs if o.recipient == recipient_pk
+        )
+        assert recipient_output.value == 60
+
+    # ── Multi-recipient payment ──────────────────────────────────────────────
+
+    def test_multiple_recipients_all_present(self):
+        """All requested recipients must appear in the transaction outputs."""
+        wallet, _, _ = self._funded_wallet(100)
+        bob_pk   = keygen()[1]
+        carol_pk = keygen()[1]
+        tx = wallet.create_transaction([bob_pk, carol_pk], [30, 40])
+        recipients_in_tx = [o.recipient for o in tx.transaction.outputs]
+        assert bob_pk   in recipients_in_tx
+        assert carol_pk in recipients_in_tx
+
+    def test_multiple_recipients_correct_values(self):
+        """Each recipient's output must carry the correct value."""
+        wallet, _, _ = self._funded_wallet(100)
+        bob_pk   = keygen()[1]
+        carol_pk = keygen()[1]
+        tx = wallet.create_transaction([bob_pk, carol_pk], [30, 40])
+        out_map = {o.recipient: o.value for o in tx.transaction.outputs}
+        assert out_map[bob_pk]   == 30
+        assert out_map[carol_pk] == 40
+
+    # ── Change output ────────────────────────────────────────────────────────
+
+    def test_change_output_returned_to_wallet(self):
+        """When inputs exceed outputs, change must be paid back to the wallet."""
+        wallet, _, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [60])
+        change_outputs = [
+            o for o in tx.transaction.outputs
+            if o.recipient == wallet.get_public_key()
+        ]
+        assert len(change_outputs) == 1
+        assert change_outputs[0].value == 40
+
+    def test_no_change_output_when_exact_spend(self):
+        """When inputs equal outputs exactly, no change output must be created."""
+        wallet, _, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [100])
+        change_outputs = [
+            o for o in tx.transaction.outputs
+            if o.recipient == wallet.get_public_key()
+        ]
+        assert change_outputs == []
+
+    # ── Value conservation ───────────────────────────────────────────────────
+
+    def test_value_is_conserved(self):
+        """Sum of outputs must equal sum of inputs (no value created or destroyed)."""
+        wallet, chain, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [60])
+
+        # Sum inputs by looking up their values in the chain.
+        genesis_tx = chain[0].transaction
+        utxo_values = {
+            (compute_txid(genesis_tx), i): o.value
+            for i, o in enumerate(genesis_tx.outputs)
+        }
+        input_total = sum(
+            utxo_values[(inp.prev_txid, inp.prev_out_idx)]
+            for inp in tx.transaction.inputs
+        )
+        output_total = sum(o.value for o in tx.transaction.outputs)
+        assert input_total == output_total
+
+    # ── Authorization ────────────────────────────────────────────────────────
+
+    def test_transaction_is_authorized(self):
+        """
+        check_authorization must return True when called with the UTXO owners
+        resolved from the wallet's own public key.
+        """
+        wallet, _, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [100])
+        # Every input was owned by this wallet, so all owners are this wallet's pk.
+        input_owners = [wallet.get_public_key()] * len(tx.transaction.inputs)
+        assert tx.check_authorization(input_owners) is True
+
+    def test_miner_accepts_created_transaction(self):
+        """
+        A transaction built by create_transaction must be accepted by a miner
+        that has the same UTXO set as the wallet's chain.
+        """
+        wallet, chain, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [60])
+
+        miner = Miner(chain[0])
+        miner.validate_transaction(tx, set())  # must not raise
+
+    # ── Insufficient funds ───────────────────────────────────────────────────
+
+    def test_insufficient_funds_raises(self):
+        """Requesting more than the wallet's balance must raise ValueError."""
+        wallet, _, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        with pytest.raises(ValueError):
+            wallet.create_transaction([recipient_pk], [101])

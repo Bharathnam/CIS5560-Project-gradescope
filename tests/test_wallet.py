@@ -12,7 +12,9 @@ from crypto_utils import keygen
 from chain_utils import compute_txid, compute_block_hash
 
 from wallet import Wallet
-from models import Block, Blockchain, Transaction
+from transaction import Transaction
+from miner import Miner
+from models import Block, Blockchain, TransactionContents
 
 
 # ===========================================================================
@@ -397,7 +399,7 @@ class TestWalletHeadTracking:
         # Build a completely different chain that shares no blocks.
         other_genesis = Block(
             prev_hash=None,
-            transaction=Transaction.from_dict({"inputs": [], "outputs": []}),
+            transaction=TransactionContents.from_dict({"inputs": [], "outputs": []}),
         )
         other_chain = Blockchain([other_genesis])
 
@@ -498,12 +500,12 @@ class TestWalletTaintEfficiency:
         alice_sk, alice_pk = keys["alice"]
 
         # 500 coinbase blocks, each paying Alice one coin.
-        genesis = Block(prev_hash=None, transaction=Transaction.from_dict({"inputs": [], "outputs": []}))
+        genesis = Block(prev_hash=None, transaction=TransactionContents.from_dict({"inputs": [], "outputs": []}))
         chain = Blockchain([genesis])
         for _ in range(self.N_FILLER):
             chain.append(Block(
                 prev_hash=compute_block_hash(chain[-1]),
-                transaction=Transaction.from_dict({"inputs": [], "outputs": [{"value": 1, "recipient": alice_pk}]}),
+                transaction=TransactionContents.from_dict({"inputs": [], "outputs": [{"value": 1, "recipient": alice_pk}]}),
             ))
 
         # First call: classifies all 500 coins and caches the results.
@@ -568,12 +570,12 @@ class TestWalletTaintEfficiency:
 
         # 500 coinbase blocks paying Alice. No transaction ever pays Eve,
         # so no coin's ancestry ever passes through Eve.
-        genesis = Block(prev_hash=None, transaction=Transaction.from_dict({"inputs": [], "outputs": []}))
+        genesis = Block(prev_hash=None, transaction=TransactionContents.from_dict({"inputs": [], "outputs": []}))
         chain = Blockchain([genesis])
         for _ in range(self.N_FILLER):
             chain.append(Block(
                 prev_hash=compute_block_hash(chain[-1]),
-                transaction=Transaction.from_dict({"inputs": [], "outputs": [{"value": 1, "recipient": alice_pk}]}),
+                transaction=TransactionContents.from_dict({"inputs": [], "outputs": [{"value": 1, "recipient": alice_pk}]}),
             ))
 
         # First classify: Eve is on the blocklist but irrelevant to Alice's coins.
@@ -642,14 +644,14 @@ class TestWalletTaintEfficiency:
         unrelated_pk = keygen()[1]  # address that does not appear anywhere in the chain
 
         # Genesis: Eve receives one coin (no inputs → coinbase-style).
-        genesis_tx = Transaction.from_dict({"inputs": [], "outputs": [{"value": 1, "recipient": eve_pk}]})
+        genesis_tx = TransactionContents.from_dict({"inputs": [], "outputs": [{"value": 1, "recipient": eve_pk}]})
         genesis = Block(prev_hash=None, transaction=genesis_tx)
         g_txid = compute_txid(genesis_tx)
 
         # Block 1: Eve forwards her coin to Bob. No signing is needed here because
         # the wallet's taint logic only follows prev_txid/prev_out_idx pointers;
         # it never validates signatures.
-        eve_to_bob_tx = Transaction.from_dict({
+        eve_to_bob_tx = TransactionContents.from_dict({
             "inputs": [{"prev_txid": g_txid, "prev_out_idx": 0}],
             "outputs": [{"value": 1, "recipient": bob_pk}],
         })
@@ -661,7 +663,7 @@ class TestWalletTaintEfficiency:
         for _ in range(self.N_FILLER):
             chain.append(Block(
                 prev_hash=compute_block_hash(chain[-1]),
-                transaction=Transaction.from_dict({"inputs": [], "outputs": []}),
+                transaction=TransactionContents.from_dict({"inputs": [], "outputs": []}),
             ))
 
 
@@ -690,3 +692,243 @@ class TestWalletTaintEfficiency:
             f"Adding irrelevant address ({t_smart:.4f}s) was not >{self.THRESHOLD}× faster than "
             f"fresh classify ({t_naive:.4f}s). Did you skip traversal when all coins are already tainted?"
         )
+
+
+# ===========================================================================
+# Wallet.create_transaction
+# ===========================================================================
+
+class TestWalletCreateTransaction:
+    """
+    Wallet.create_transaction(recipients, values) builds and authorizes a
+    transaction spending this wallet's UTXOs.
+
+    Pre-condition for all tests: wallet.scan_for_coins has already been called
+    so the wallet knows its UTXO set.
+
+    The method must:
+      - select enough owned UTXOs to cover sum(values)
+      - add a change output to the wallet when inputs > outputs
+      - omit any change output when inputs == outputs exactly
+      - conserve value (sum inputs == sum outputs)
+      - produce a transaction that passes check_authorization
+      - raise ValueError when the available balance is insufficient
+    """
+
+    # ── Helpers ──────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _funded_wallet(value: int = 100):
+        """
+        Create a wallet that owns one UTXO worth `value` coins and return
+        (wallet, chain).  scan_for_coins has already been called.
+        """
+        sk, pk = keygen()
+        genesis_tx = TransactionContents.from_dict({
+            "inputs":  [],
+            "outputs": [{"value": value, "recipient": pk}],
+        })
+        genesis = Block(prev_hash=None, transaction=genesis_tx)
+        chain = Blockchain([genesis])
+        wallet = Wallet(sk, pk)
+        wallet.scan_for_coins(chain)
+        return wallet, chain
+
+    @staticmethod
+    def _multi_utxo_wallet(values: list[int]):
+        """
+        Create a wallet that owns one UTXO per entry in `values` (all coinbase
+        outputs in separate blocks) and return (wallet, chain).
+        """
+        sk, pk = keygen()
+        genesis_tx = TransactionContents.from_dict({
+            "inputs":  [],
+            "outputs": [{"value": values[0], "recipient": pk}],
+        })
+        genesis = Block(prev_hash=None, transaction=genesis_tx)
+        chain = Blockchain([genesis])
+        for v in values[1:]:
+            tx = TransactionContents.from_dict({
+                "inputs":  [],
+                "outputs": [{"value": v, "recipient": pk}],
+            })
+            chain.append(Block(
+                prev_hash=compute_block_hash(chain[-1]),
+                transaction=tx,
+            ))
+        wallet = Wallet(sk, pk)
+        wallet.scan_for_coins(chain)
+        return wallet, chain
+
+    # ── Return type ──────────────────────────────────────────────────────────
+
+    def test_returns_transaction_instance(self):
+        wallet, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        result = wallet.create_transaction([recipient_pk], [100])
+        assert isinstance(result, Transaction)
+
+    def test_transaction_field_is_transaction_contents(self):
+        wallet, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [50])
+        assert isinstance(tx.transaction, TransactionContents)
+
+    # ── Single recipient ─────────────────────────────────────────────────────
+
+    def test_single_recipient_receives_correct_value(self):
+        wallet, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [70])
+        out_map = {o.recipient: o.value for o in tx.transaction.outputs}
+        assert out_map.get(recipient_pk) == 70
+
+    def test_single_recipient_exact_spend_no_change(self):
+        """Exact spend: no output should be paid back to the wallet."""
+        wallet, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [100])
+        change = [o for o in tx.transaction.outputs if o.recipient == wallet.get_public_key()]
+        assert change == []
+
+    def test_single_recipient_change_returned_to_wallet(self):
+        wallet, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [60])
+        change = [o for o in tx.transaction.outputs if o.recipient == wallet.get_public_key()]
+        assert len(change) == 1
+        assert change[0].value == 40
+
+    # ── Multiple recipients ──────────────────────────────────────────────────
+
+    def test_multiple_recipients_all_receive_correct_values(self):
+        wallet, _ = self._funded_wallet(100)
+        bob_pk   = keygen()[1]
+        carol_pk = keygen()[1]
+        tx = wallet.create_transaction([bob_pk, carol_pk], [30, 40])
+        out_map = {o.recipient: o.value for o in tx.transaction.outputs}
+        assert out_map.get(bob_pk)   == 30
+        assert out_map.get(carol_pk) == 40
+
+    def test_multiple_recipients_exact_spend_no_change(self):
+        wallet, _ = self._funded_wallet(100)
+        bob_pk   = keygen()[1]
+        carol_pk = keygen()[1]
+        tx = wallet.create_transaction([bob_pk, carol_pk], [60, 40])
+        change = [o for o in tx.transaction.outputs if o.recipient == wallet.get_public_key()]
+        assert change == []
+
+    def test_multiple_recipients_change_correct(self):
+        wallet, _ = self._funded_wallet(100)
+        bob_pk   = keygen()[1]
+        carol_pk = keygen()[1]
+        tx = wallet.create_transaction([bob_pk, carol_pk], [25, 25])
+        change = [o for o in tx.transaction.outputs if o.recipient == wallet.get_public_key()]
+        assert len(change) == 1
+        assert change[0].value == 50
+
+    # ── Value conservation ───────────────────────────────────────────────────
+
+    def test_value_conserved_with_change(self):
+        """sum(outputs) must equal sum(inputs) when change is produced."""
+        wallet, chain = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [60])
+        # Build a txid→outputs lookup for the chain to resolve input values.
+        utxo_map = {}
+        for block in chain:
+            txid = compute_txid(block.transaction)
+            for i, out in enumerate(block.transaction.outputs):
+                utxo_map[(txid, i)] = out.value
+        input_total  = sum(utxo_map[(inp.prev_txid, inp.prev_out_idx)] for inp in tx.transaction.inputs)
+        output_total = sum(o.value for o in tx.transaction.outputs)
+        assert input_total == output_total
+
+    def test_value_conserved_exact_spend(self):
+        """sum(outputs) must equal sum(inputs) when there is no change."""
+        wallet, chain = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [100])
+        utxo_map = {}
+        for block in chain:
+            txid = compute_txid(block.transaction)
+            for i, out in enumerate(block.transaction.outputs):
+                utxo_map[(txid, i)] = out.value
+        input_total  = sum(utxo_map[(inp.prev_txid, inp.prev_out_idx)] for inp in tx.transaction.inputs)
+        output_total = sum(o.value for o in tx.transaction.outputs)
+        assert input_total == output_total
+
+    def test_value_conserved_multi_utxo(self):
+        """Value conservation must hold when multiple UTXOs are consumed."""
+        # Use distinct values so each block produces a unique txid.
+        wallet, chain = self._multi_utxo_wallet([30, 40, 35])
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [90])
+        utxo_map = {}
+        for block in chain:
+            txid = compute_txid(block.transaction)
+            for i, out in enumerate(block.transaction.outputs):
+                utxo_map[(txid, i)] = out.value
+        input_total  = sum(utxo_map[(inp.prev_txid, inp.prev_out_idx)] for inp in tx.transaction.inputs)
+        output_total = sum(o.value for o in tx.transaction.outputs)
+        assert input_total == output_total
+
+    # ── Authorization ────────────────────────────────────────────────────────
+
+    def test_transaction_is_authorized(self):
+        """check_authorization must return True for the wallet's own inputs."""
+        wallet, _ = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [100])
+        owners = [wallet.get_public_key()] * len(tx.transaction.inputs)
+        assert tx.check_authorization(owners) is True
+
+    def test_miner_accepts_created_transaction(self):
+        """A miner with the matching UTXO set must accept the created transaction."""
+        wallet, chain = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [60])
+        miner = Miner(chain[0])
+        miner.validate_transaction(tx, set())  # must not raise
+
+    def test_miner_accepts_exact_spend(self):
+        wallet, chain = self._funded_wallet(100)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [100])
+        miner = Miner(chain[0])
+        miner.validate_transaction(tx, set())  # must not raise
+
+    # ── Insufficient funds ───────────────────────────────────────────────────
+
+    def test_insufficient_funds_raises_value_error(self):
+        wallet, _ = self._funded_wallet(50)
+        recipient_pk = keygen()[1]
+        with pytest.raises(ValueError):
+            wallet.create_transaction([recipient_pk], [51])
+
+    def test_zero_balance_raises_value_error(self):
+        """A wallet with no UTXOs must always raise ValueError."""
+        sk, pk = keygen()
+        genesis = Block(
+            prev_hash=None,
+            transaction=TransactionContents.from_dict({"inputs": [], "outputs": []}),
+        )
+        wallet = Wallet(sk, pk)
+        wallet.scan_for_coins(Blockchain([genesis]))
+        recipient_pk = keygen()[1]
+        with pytest.raises(ValueError):
+            wallet.create_transaction([recipient_pk], [1])
+
+    def test_exact_balance_does_not_raise(self):
+        """Spending exactly the available balance must not raise."""
+        wallet, _ = self._funded_wallet(77)
+        recipient_pk = keygen()[1]
+        tx = wallet.create_transaction([recipient_pk], [77])
+        assert isinstance(tx, Transaction)
+
+    def test_one_over_balance_raises(self):
+        """Requesting one coin more than available must raise ValueError."""
+        wallet, _ = self._funded_wallet(77)
+        recipient_pk = keygen()[1]
+        with pytest.raises(ValueError):
+            wallet.create_transaction([recipient_pk], [78])

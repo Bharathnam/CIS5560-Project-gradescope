@@ -14,7 +14,7 @@ Provides:
 import hashlib
 import json
 
-from models import Block, Blockchain, Transaction
+from models import Block, Blockchain, TransactionContents, BlockHash, TxID, PublicKey
 
 
 # ---------------------------------------------------------------------------
@@ -51,15 +51,15 @@ def parse_chain(path: str) -> Blockchain:
     return Blockchain([Block.from_dict(b) for b in raw])
 
 
-def parse_transaction(block: Block) -> Transaction:
+def parse_transaction(block: Block) -> TransactionContents:
     """
-    Extract and return the Transaction from a Block.
+    Extract and return the TransactionContents from a Block.
 
     Args:
         block: A Block object.
 
     Returns:
-        The Transaction stored in this block.
+        The TransactionContents stored in this block.
     """
     return block.transaction
 
@@ -68,7 +68,7 @@ def parse_transaction(block: Block) -> Transaction:
 # Hashing
 # ---------------------------------------------------------------------------
 
-def compute_block_hash(block: Block) -> str:
+def compute_block_hash(block: Block) -> BlockHash:
     """
     Compute the canonical SHA-256 hex hash of a block.
 
@@ -82,10 +82,10 @@ def compute_block_hash(block: Block) -> str:
         Lowercase hex SHA-256 digest (64 characters).
     """
     serialized = _canonical_json(block.to_dict()).encode("utf-8")
-    return hashlib.sha256(serialized).hexdigest()
+    return BlockHash(hashlib.sha256(serialized).hexdigest())
 
 
-def compute_txid(transaction: Transaction) -> str:
+def compute_txid(transaction: TransactionContents) -> TxID:
     """
     Compute the canonical txid of a transaction.
 
@@ -94,20 +94,20 @@ def compute_txid(transaction: Transaction) -> str:
     the transaction's inputs and outputs.
 
     Args:
-        transaction: A Transaction object.
+        transaction: A TransactionContents object.
 
     Returns:
         Lowercase hex SHA-256 digest (64 characters).
     """
     serialized = _canonical_json(transaction.to_dict()).encode("utf-8")
-    return hashlib.sha256(serialized).hexdigest()
+    return TxID(hashlib.sha256(serialized).hexdigest())
 
 
 # ---------------------------------------------------------------------------
 # Blocklist
 # ---------------------------------------------------------------------------
 
-def load_blocklist(path: str) -> set[str]:
+def load_blocklist(path: str) -> set[PublicKey]:
     """
     Load a blocklist JSON file.
 
@@ -118,10 +118,10 @@ def load_blocklist(path: str) -> set[str]:
         path: File system path to the blocklist JSON file.
 
     Returns:
-        A set of public key hex strings.
+        A set of PublicKey values.
     """
     with open(path, "r", encoding="utf-8") as fh:
-        return set(json.load(fh))
+        return {PublicKey(pk) for pk in json.load(fh)}
 
 
 # ---------------------------------------------------------------------------

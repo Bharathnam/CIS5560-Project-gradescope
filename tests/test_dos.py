@@ -32,8 +32,7 @@ from crypto_utils import keygen
 from chain_utils import compute_txid
 
 from miner import Miner
-from signed_transaction import SignedTransaction
-from models import Block, Transaction
+from models import Block, TransactionContents
 
 from tests.conftest import _make_signed_tx
 
@@ -64,7 +63,7 @@ def _build_large_utxo_set(n: int) -> tuple:
     This isolates the data-structure performance from EC key-generation cost.
     """
     sk, pk = keygen()
-    genesis_tx = Transaction.from_dict({
+    genesis_tx = TransactionContents.from_dict({
         "inputs": [],
         "outputs": [{"value": 1, "recipient": pk} for _ in range(n)],
     })
@@ -184,7 +183,7 @@ class TestDoSRobustness:
         sk_a, pk_a = keygen()
         sk_b, pk_b = keygen()
 
-        genesis_tx = Transaction.from_dict({
+        genesis_tx = TransactionContents.from_dict({
             "inputs": [],
             "outputs": [{"value": 100, "recipient": pk_a}],
         })
@@ -230,14 +229,14 @@ class TestDoSRobustness:
         miner, _, _, fresh_pk = _build_large_utxo_set(n)
 
         # Reference a txid that does not exist in the UTXO set.
-        # Duplicate check passes (single input); UTXO check fails immediately.
-        # Dummy signature content does not matter because the UTXO check fires first.
+        # Duplicate check passes (single input); UTXO check fails immediately,
+        # so authorization is never reached — any key works here.
         fake_txid = "f" * 64
-        tx = Transaction.from_dict({
-            "inputs": [{"prev_txid": fake_txid, "prev_out_idx": 0}],
-            "outputs": [{"value": 1, "recipient": fresh_pk}],
-        })
-        signed_tx = SignedTransaction(tx, ["aa" * 32])
+        any_sk, _ = keygen()
+        signed_tx = _make_signed_tx(
+            [(fake_txid, 0, any_sk)],
+            [{"value": 1, "recipient": fresh_pk}],
+        )
 
         start = time.perf_counter()
         try:

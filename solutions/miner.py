@@ -7,8 +7,8 @@ FOR INSTRUCTOR USE ONLY. Do not distribute to students.
 from __future__ import annotations
 
 from chain_utils import parse_transaction, compute_block_hash, compute_txid
-from models import Block, Blockchain, Transaction
-from signed_transaction import SignedTransaction
+from models import Block, Blockchain, TransactionContents, PublicKey
+from transaction import Transaction
 
 
 class Miner:
@@ -45,7 +45,7 @@ class Miner:
                 "recipient": output.recipient,
             }
 
-    def _apply_transaction(self, transaction: Transaction) -> None:
+    def _apply_transaction(self, transaction: TransactionContents) -> None:
         txid = compute_txid(transaction)
 
         # Remove consumed outpoints.
@@ -62,8 +62,8 @@ class Miner:
 
     def validate_transaction(
         self,
-        signed_tx: SignedTransaction,
-        blocklist: set[str],
+        signed_tx: Transaction,
+        blocklist: set[PublicKey],
     ) -> None:
         transaction = signed_tx.transaction
         inputs = transaction.inputs
@@ -75,7 +75,7 @@ class Miner:
             raise ValueError("Transaction contains duplicate input outpoints.")
 
         # 2. All inputs reference existing UTXOs; collect owners and total value.
-        input_owners: list[str] = []
+        input_owners: list[PublicKey] = []
         input_total = 0
         for inp in inputs:
             key = (inp.prev_txid, inp.prev_out_idx)
@@ -88,11 +88,11 @@ class Miner:
             input_owners.append(utxo["recipient"])
             input_total += utxo["value"]
 
-        # 3. Signature verification — treated as a complete black box.
+        # 3. Authorization — treated as a complete black box.
         #    The miner does not inspect signing internals; it only calls
-        #    check_signature() with the list of UTXO owners.
-        if not signed_tx.check_signature(input_owners):
-            raise ValueError("Signature verification failed.")
+        #    check_authorization() with the list of UTXO owners.
+        if not signed_tx.check_authorization(input_owners):
+            raise ValueError("Authorization check failed.")
 
         # 4. Value conservation.
         output_total = sum(out.value for out in outputs)
@@ -111,8 +111,8 @@ class Miner:
 
     def append_block(
         self,
-        signed_tx: SignedTransaction,
-        blocklist: set[str] | None = None,
+        signed_tx: Transaction,
+        blocklist: set[PublicKey] | None = None,
     ) -> None:
         if blocklist is None:
             blocklist = set()

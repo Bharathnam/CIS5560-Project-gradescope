@@ -1,11 +1,21 @@
 """
-solutions/signed_transaction.py — Reference implementation of signed_transaction.py.
+solutions/transaction.py — Reference implementation of transaction.py.
 
 FOR INSTRUCTOR USE ONLY.  Do not distribute to students.
 
 This implementation uses ECDSA (secp256k1, SHA-256) over the canonical JSON
-of the full transaction (all inputs and all outputs).  Students may choose
-any other scheme; this is one correct answer.
+of the full transaction (all inputs and all outputs).  This is one correct
+answer; students may implement any scheme that satisfies the authorization
+contract.  The Transaction stub deliberately leaves the authorization
+representation open-ended.
+
+Design of this reference scheme:
+  - Each input is signed independently using the input owner's secret key.
+  - The signing bytes are the UTF-8 canonical JSON of the complete transaction
+    (all inputs and all outputs), so any modification invalidates every
+    signature.
+  - Authorization data is stored as self.signatures: list[Signature], one
+    entry per input, in the same order as transaction.inputs.
 
 Security properties provided by this scheme:
   - Input binding:   signing bytes include every prev_txid / prev_out_idx, so
@@ -21,18 +31,28 @@ from __future__ import annotations
 import json
 
 from crypto_utils import sign, verify
-from models import Transaction
+from models import TransactionContents, PublicKey, SecretKey, Signature
 
 
-class SignedTransaction:
-    """Reference SignedTransaction using per-input ECDSA over canonical transaction JSON."""
+class Transaction:
+    """
+    Reference Transaction using per-input ECDSA over canonical transaction JSON.
 
-    def __init__(self, transaction: Transaction, signatures: list) -> None:
+    This is one valid implementation of the open-ended Transaction contract.
+    The authorization data is stored as self.signatures (one per input); other
+    implementations may use a different representation entirely.
+    """
+
+    def __init__(self, transaction: TransactionContents, signatures: list[Signature]) -> None:
         self.transaction = transaction
         self.signatures = signatures
 
     @classmethod
-    def signtx(cls, transaction: Transaction, secret_keys: list[str]) -> "SignedTransaction":
+    def authorize_tx(
+        cls,
+        transaction: TransactionContents,
+        secret_keys: list[SecretKey],
+    ) -> "Transaction":
         """
         Sign every input with the corresponding secret key.
 
@@ -44,10 +64,10 @@ class SignedTransaction:
         msg = json.dumps(
             transaction.to_dict(), sort_keys=True, separators=(",", ":")
         ).encode("utf-8")
-        signatures = [sign(sk, msg) for sk in secret_keys]
+        signatures = [Signature(sign(sk, msg)) for sk in secret_keys]
         return cls(transaction, signatures)
 
-    def check_signature(self, input_owners: list[str]) -> bool:
+    def check_authorization(self, input_owners: list[PublicKey]) -> bool:
         """
         Verify each input's signature against the corresponding UTXO owner.
 
