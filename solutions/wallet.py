@@ -10,32 +10,8 @@ import json
 import os
 
 from crypto_utils import keygen, sign, verify, kdf, aes_encrypt, aes_decrypt
-from chain_utils import parse_transaction, compute_txid, compute_signing_bytes, compute_block_hash
-
-
-def _as_block_dict(block: dict) -> dict:
-    """Accept either a block dict or a Block-like object with to_dict()."""
-    if hasattr(block, "to_dict"):
-        block = block.to_dict()
-    if not isinstance(block, dict):
-        raise ValueError("Block must be a dict or Block-compatible object.")
-    return block
-
-
-def _as_chain_list(chain) -> list[dict]:
-    """
-    Accept either a list of block dicts/Block objects or a Blockchain-like object
-    exposing to_list().
-    """
-    if hasattr(chain, "to_list"):
-        chain = chain.to_list()
-    elif not isinstance(chain, list):
-        try:
-            chain = list(chain)
-        except TypeError as exc:
-            raise ValueError("Chain must be a list or Blockchain-compatible object.") from exc
-
-    return [_as_block_dict(block) for block in chain]
+from chain_utils import parse_transaction, compute_txid, compute_block_hash
+from models import Blockchain
 
 
 class Wallet:
@@ -63,7 +39,7 @@ class Wallet:
         self._blocklist: set[str] = set()
 
     @classmethod
-    def create(cls, passphrase: str) -> "Wallet":
+    def create(cls) -> "Wallet":
         sk_hex, pk_hex = keygen()
         return cls(sk_hex, pk_hex)
 
@@ -132,8 +108,7 @@ class Wallet:
             "ciphertext": ciphertext_hex,
         }
 
-    def scan_for_coins(self, chain: list[dict]) -> list[dict]:
-        chain = _as_chain_list(chain)
+    def scan_for_coins(self, chain: Blockchain) -> list[dict]:
         if self.head is None:
             # Fresh wallet: scan from genesis.
             start_idx = 0
@@ -159,20 +134,20 @@ class Wallet:
             txid = compute_txid(tx)
 
             # Record outputs belonging to us (taint is unknown until classified).
-            for i, output in enumerate(tx["outputs"]):
-                if output["recipient"] == self.public_key:
+            for i, output in enumerate(tx.outputs):
+                if output.recipient == self.public_key:
                     self._utxos[(txid, i)] = {
                         "txid": txid,
                         "out_idx": i,
-                        "value": output["value"],
-                        "recipient": output["recipient"],
+                        "value": output.value,
+                        "recipient": output.recipient,
                         "taint": "unknown",
                         "culprit": None,
                     }
 
             # Remove any of our outputs that this transaction spends.
-            for inp in tx["inputs"]:
-                key = (inp["prev_txid"], inp["prev_out_idx"])
+            for inp in tx.inputs:
+                key = (inp.prev_txid, inp.prev_out_idx)
                 self._utxos.pop(key, None)
 
         # Advance the saved head to the new tip.
@@ -183,10 +158,9 @@ class Wallet:
 
     def classify_coins_by_taint(
         self,
-        chain: list[dict],
+        chain: Blockchain,
         blocklist: set[str],
     ) -> dict:
-        chain = _as_chain_list(chain)
         blocklist = set(blocklist)
         # -----------------------------------------------------------------------
         # Step 1 — diff the submitted blocklist against the stored one.
@@ -221,8 +195,8 @@ class Wallet:
         unknown_utxos = [u for u in self._utxos.values() if u["taint"] == "unknown"]
 
         if unknown_utxos:
-            # Build txid -> transaction lookup once (amortised over all unknowns).
-            tx_map: dict[str, dict] = {}
+            # Build txid -> Transaction lookup once (amortised over all unknowns).
+            tx_map: dict[str, object] = {}
             for block in chain:
                 tx = parse_transaction(block)
                 tx_map[compute_txid(tx)] = tx
@@ -241,15 +215,15 @@ class Wallet:
                     return None
 
                 tx = tx_map[txid]
-                output = tx["outputs"][out_idx]
+                output = tx.outputs[out_idx]
 
                 # Direct check: was this output paid to a blocklisted address?
-                if output["recipient"] in blocklist:
-                    return output["recipient"]
+                if output.recipient in blocklist:
+                    return output.recipient
 
                 # Recursive check: does any funding output carry taint?
-                for inp in tx["inputs"]:
-                    culprit = _find_culprit(inp["prev_txid"], inp["prev_out_idx"], visited)
+                for inp in tx.inputs:
+                    culprit = _find_culprit(inp.prev_txid, inp.prev_out_idx, visited)
                     if culprit is not None:
                         return culprit
 

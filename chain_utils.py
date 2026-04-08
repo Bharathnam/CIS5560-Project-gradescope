@@ -11,9 +11,10 @@ Provides:
   - Blocklist loading
 """
 
-import copy
 import hashlib
 import json
+
+from models import Block, Blockchain, Transaction
 
 
 # ---------------------------------------------------------------------------
@@ -32,7 +33,7 @@ def _canonical_json(obj) -> str:
 # Chain / block parsing
 # ---------------------------------------------------------------------------
 
-def parse_chain(path: str) -> list[dict]:
+def parse_chain(path: str) -> Blockchain:
     """
     Load a chain from a JSON file.
 
@@ -43,85 +44,63 @@ def parse_chain(path: str) -> list[dict]:
         path: File system path to the chain JSON file.
 
     Returns:
-        Ordered list of block dicts, genesis first.
+        A Blockchain object, genesis first.
     """
     with open(path, "r", encoding="utf-8") as fh:
-        return json.load(fh)
+        raw = json.load(fh)
+    return Blockchain([Block.from_dict(b) for b in raw])
 
 
-def parse_transaction(block: dict) -> dict:
+def parse_transaction(block: Block) -> Transaction:
     """
-    Extract and return the transaction dict from a block dict.
+    Extract and return the Transaction from a Block.
 
     Args:
-        block: A block dict with at least a "transaction" key.
+        block: A Block object.
 
     Returns:
-        The transaction dict.
+        The Transaction stored in this block.
     """
-    return block["transaction"]
+    return block.transaction
 
 
 # ---------------------------------------------------------------------------
 # Hashing
 # ---------------------------------------------------------------------------
 
-def compute_block_hash(block: dict) -> str:
+def compute_block_hash(block: Block) -> str:
     """
     Compute the canonical SHA-256 hex hash of a block.
 
-    This hash covers both the "prev_hash" and "transaction" fields (including
-    all input signatures). It is the value stored in the next block's
-    "prev_hash" field.
+    This hash covers both the ``prev_hash`` and ``transaction`` fields.
+    It is the value stored in the next block's ``prev_hash`` field.
 
     Args:
-        block: A block dict.
+        block: A Block object.
 
     Returns:
         Lowercase hex SHA-256 digest (64 characters).
     """
-    serialized = _canonical_json(block).encode("utf-8")
+    serialized = _canonical_json(block.to_dict()).encode("utf-8")
     return hashlib.sha256(serialized).hexdigest()
 
 
-def compute_txid(transaction: dict) -> str:
+def compute_txid(transaction: Transaction) -> str:
     """
     Compute the canonical txid of a transaction.
 
-    The txid is the SHA-256 hash of the canonical JSON of the full transaction,
-    including all input signatures.
+    The txid is the SHA-256 hash of the canonical JSON of the transaction.
+    Transactions do not carry signatures, so the txid is a pure function of
+    the transaction's inputs and outputs.
 
     Args:
-        transaction: A transaction dict.
+        transaction: A Transaction object.
 
     Returns:
         Lowercase hex SHA-256 digest (64 characters).
     """
-    serialized = _canonical_json(transaction).encode("utf-8")
+    serialized = _canonical_json(transaction.to_dict()).encode("utf-8")
     return hashlib.sha256(serialized).hexdigest()
-
-
-def compute_signing_bytes(transaction: dict) -> bytes:
-    """
-    Return the bytes that should be passed to sign() / verify() for each input.
-
-    To avoid a circular dependency (the signature cannot cover itself), this
-    function returns the canonical JSON encoding of the transaction with all
-    input "signature" fields replaced by null.
-
-    All inputs in the same transaction are signed over the same bytes, so
-    a single call to sign() covers the entire transaction structure.
-
-    Args:
-        transaction: A transaction dict (may or may not already have signatures).
-
-    Returns:
-        UTF-8 encoded canonical JSON bytes of the signature-nulled transaction.
-    """
-    tx_copy = copy.deepcopy(transaction)
-    for inp in tx_copy.get("inputs", []):
-        inp["signature"] = None
-    return _canonical_json(tx_copy).encode("utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -149,13 +128,13 @@ def load_blocklist(path: str) -> set[str]:
 # Chain file persistence
 # ---------------------------------------------------------------------------
 
-def save_chain(chain: list[dict], path: str) -> None:
+def save_chain(chain: Blockchain, path: str) -> None:
     """
     Write a chain to a JSON file.
 
     Args:
-        chain: Ordered list of block dicts, genesis first.
+        chain: A Blockchain object, genesis first.
         path:  Destination file path.
     """
     with open(path, "w", encoding="utf-8") as fh:
-        json.dump(chain, fh, indent=2)
+        json.dump([b.to_dict() for b in chain], fh, indent=2)

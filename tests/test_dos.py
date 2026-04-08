@@ -31,9 +31,9 @@ import pytest
 from crypto_utils import keygen
 from chain_utils import compute_txid
 
-# from miner import Miner
-
-from solutions.miner import Miner
+from miner import Miner
+from signed_transaction import SignedTransaction
+from models import Block, Transaction
 
 from tests.conftest import _make_signed_tx
 
@@ -64,11 +64,11 @@ def _build_large_utxo_set(n: int) -> tuple:
     This isolates the data-structure performance from EC key-generation cost.
     """
     sk, pk = keygen()
-    genesis_tx = {
+    genesis_tx = Transaction.from_dict({
         "inputs": [],
         "outputs": [{"value": 1, "recipient": pk} for _ in range(n)],
-    }
-    genesis_block = {"prev_hash": None, "transaction": genesis_tx}
+    })
+    genesis_block = Block(prev_hash=None, transaction=genesis_tx)
     g_txid = compute_txid(genesis_tx)
 
     miner = Miner(genesis_block)
@@ -184,8 +184,11 @@ class TestDoSRobustness:
         sk_a, pk_a = keygen()
         sk_b, pk_b = keygen()
 
-        genesis_tx = {"inputs": [], "outputs": [{"value": 100, "recipient": pk_a}]}
-        genesis = {"prev_hash": None, "transaction": genesis_tx}
+        genesis_tx = Transaction.from_dict({
+            "inputs": [],
+            "outputs": [{"value": 100, "recipient": pk_a}],
+        })
+        genesis = Block(prev_hash=None, transaction=genesis_tx)
         g_txid = compute_txid(genesis_tx)
 
         miner = Miner(genesis)
@@ -199,7 +202,7 @@ class TestDoSRobustness:
             [{"value": 60, "recipient": pk_b}, {"value": 40, "recipient": pk_a}],
         )
         miner.append_block(tx)
-        new_txid = compute_txid(tx)
+        new_txid = compute_txid(tx.transaction)
 
         with pytest.raises(ValueError):
             miner.validate_transaction(
@@ -227,15 +230,18 @@ class TestDoSRobustness:
         miner, _, _, fresh_pk = _build_large_utxo_set(n)
 
         # Reference a txid that does not exist in the UTXO set.
+        # Duplicate check passes (single input); UTXO check fails immediately.
+        # Dummy signature content does not matter because the UTXO check fires first.
         fake_txid = "f" * 64
-        tx = {
-            "inputs": [{"prev_txid": fake_txid, "prev_out_idx": 0, "signature": "aa" * 32}],
+        tx = Transaction.from_dict({
+            "inputs": [{"prev_txid": fake_txid, "prev_out_idx": 0}],
             "outputs": [{"value": 1, "recipient": fresh_pk}],
-        }
+        })
+        signed_tx = SignedTransaction(tx, ["aa" * 32])
 
         start = time.perf_counter()
         try:
-            miner.validate_transaction(tx, set())
+            miner.validate_transaction(signed_tx, set())
         except ValueError:
             pass  # Expected: nonexistent UTXO.
         elapsed = time.perf_counter() - start

@@ -14,6 +14,10 @@ Usage:
 
 All chain files are consumed by the test suite and may also be inspected
 manually by students.
+
+Note: This script uses the reference SignedTransaction implementation from
+solutions/ to build chains.  Student code is not involved here so the
+generated fixtures are always consistent.
 """
 
 import json
@@ -23,8 +27,12 @@ import sys
 # Allow running from the project root without installing the package.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from crypto_utils import keygen, sign
-from chain_utils import compute_txid, compute_block_hash, compute_signing_bytes, save_chain
+from crypto_utils import keygen
+from chain_utils import compute_txid, compute_block_hash, save_chain
+
+# Use the reference implementation so chain generation does not depend on
+# student code and does not leak the canonical signing algorithm to students.
+from solutions.signed_transaction import SignedTransaction
 
 
 # ---------------------------------------------------------------------------
@@ -42,32 +50,28 @@ def make_transaction(
     outputs: list[dict],
 ) -> dict:
     """
-    Build and sign a transaction.
+    Build and sign a transaction, returning the transaction dict.
+
+    Signing is performed internally via the reference SignedTransaction.
+    Only the transaction dict (without signatures) is stored in chain blocks.
 
     inputs_info: list of (prev_txid, prev_out_idx, secret_key_hex)
     outputs:     list of {"value": int, "recipient": pk_hex}
     """
-    # Build the unsigned transaction first (signatures = None).
     tx = {
         "inputs": [
-            {"prev_txid": prev_txid, "prev_out_idx": prev_out_idx, "signature": None}
+            {"prev_txid": prev_txid, "prev_out_idx": prev_out_idx}
             for prev_txid, prev_out_idx, _ in inputs_info
         ],
         "outputs": outputs,
     }
-
-    # Compute signing bytes (canonical JSON with all signatures = null).
-    signing_bytes = compute_signing_bytes(tx)
-
-    # Fill in signatures.
-    for i, (_, _, sk_hex) in enumerate(inputs_info):
-        tx["inputs"][i]["signature"] = sign(sk_hex, signing_bytes)
-
-    return tx
+    secret_keys = [sk for _, _, sk in inputs_info]
+    signed_tx = SignedTransaction.signtx(tx, secret_keys)
+    return signed_tx.transaction
 
 
 def append_block(chain: list[dict], transaction: dict) -> list[dict]:
-    """Append a pre-built, pre-signed transaction as a new block."""
+    """Append a transaction dict as a new block."""
     prev_hash = compute_block_hash(chain[-1])
     chain.append({"prev_hash": prev_hash, "transaction": transaction})
     return chain
@@ -133,14 +137,13 @@ def main():
     #
     # Block 0 (genesis): Alice←100, Bob←50
     # Block 1: Alice sends 40 to Bob, keeps 60 change.
-    # Block 2: Bob sends 30 to Carol, keeps 70 change. (Bob has 50+40=90 total)
-    # Block 3: Alice sends 60 to Dave (all her change from block 1).
-    # Block 4: Carol sends 10 to Alice, keeps 20 change.
+    # Block 2: Bob sends 30 to Carol, keeps 20 change. (Bob has 50)
+    # Block 3: Bob sends 40 (from block 1) to Dave.
+    # Block 4: Alice sends 60 (change from block 1) to Carol.
     # -----------------------------------------------------------------------
     print("\nBuilding chain_simple.json...")
     chain_simple = [genesis]
 
-    # Block 1: Alice spends genesis output 0 (100) → 40 to Bob, 60 change to Alice.
     tx1 = make_transaction(
         inputs_info=[(genesis_txid, 0, alice_sk)],
         outputs=[
@@ -151,7 +154,6 @@ def main():
     append_block(chain_simple, tx1)
     tx1_id = compute_txid(tx1)
 
-    # Block 2: Bob spends genesis output 1 (50) → 30 to Carol, 20 change to Bob.
     tx2 = make_transaction(
         inputs_info=[(genesis_txid, 1, bob_sk)],
         outputs=[
@@ -162,7 +164,6 @@ def main():
     append_block(chain_simple, tx2)
     tx2_id = compute_txid(tx2)
 
-    # Block 3: Bob spends tx1 output 0 (40) → 40 to Dave.
     tx3 = make_transaction(
         inputs_info=[(tx1_id, 0, bob_sk)],
         outputs=[
@@ -170,9 +171,7 @@ def main():
         ],
     )
     append_block(chain_simple, tx3)
-    tx3_id = compute_txid(tx3)
 
-    # Block 4: Alice spends tx1 output 1 (60) → 60 to Carol.
     tx4 = make_transaction(
         inputs_info=[(tx1_id, 1, alice_sk)],
         outputs=[
@@ -180,7 +179,6 @@ def main():
         ],
     )
     append_block(chain_simple, tx4)
-    tx4_id = compute_txid(tx4)
 
     simple_path = os.path.join(chains_dir, "chain_simple.json")
     save_chain(chain_simple, simple_path)
@@ -188,28 +186,6 @@ def main():
 
     # -----------------------------------------------------------------------
     # chain_aml.json
-    # A chain that exercises miner-side AML and wallet taint tracing.
-    #
-    # Blocklist: [eve_pk]
-    #
-    # Genesis:  Alice←100, Eve←50 (Eve is blocklisted — gets coins at genesis
-    #           before any AML was enforced on the chain itself)
-    # Block 1:  Eve spends her 50 → sends 50 to Carol.
-    #           (VALID: no output pays TO a blocklisted address — Eve is
-    #            paying Carol, not herself)
-    # Block 2:  Carol spends her 50 → sends 25 to Dave, 25 change to Carol.
-    # Block 3:  Alice spends her 100 → sends 40 to Bob, 60 change to Alice.
-    # Block 4:  Alice spends her 60 change → sends 60 to Dave.
-    # Block 5:  Dave spends his 25 (tainted) → sends 25 to Bob.
-    #
-    # After scanning, for a wallet holding Alice's key:
-    #   Owned UTXOs: none (Alice spent both her coins).
-    # For a wallet holding Bob's key:
-    #   Owned UTXOs: 40 (from block 3, untainted) + 25 (from block 5, tainted)
-    # For a wallet holding Carol's key:
-    #   Owned UTXOs: 25 change (from block 2, tainted)
-    # For a wallet holding Dave's key:
-    #   Owned UTXOs: 60 (from block 4, untainted)
     # -----------------------------------------------------------------------
     print("\nBuilding chain_aml.json...")
 
@@ -220,7 +196,6 @@ def main():
     chain_aml = [genesis_aml]
     g_aml_txid = compute_txid(genesis_aml["transaction"])
 
-    # Block 1: Eve→Carol 50.
     aml_tx1 = make_transaction(
         inputs_info=[(g_aml_txid, 1, eve_sk)],
         outputs=[{"value": 50, "recipient": carol_pk}],
@@ -228,7 +203,6 @@ def main():
     append_block(chain_aml, aml_tx1)
     aml_tx1_id = compute_txid(aml_tx1)
 
-    # Block 2: Carol spends 50 → 25 to Dave, 25 change to Carol.
     aml_tx2 = make_transaction(
         inputs_info=[(aml_tx1_id, 0, carol_sk)],
         outputs=[
@@ -239,7 +213,6 @@ def main():
     append_block(chain_aml, aml_tx2)
     aml_tx2_id = compute_txid(aml_tx2)
 
-    # Block 3: Alice spends 100 → 40 to Bob, 60 to Alice.
     aml_tx3 = make_transaction(
         inputs_info=[(g_aml_txid, 0, alice_sk)],
         outputs=[
@@ -250,7 +223,6 @@ def main():
     append_block(chain_aml, aml_tx3)
     aml_tx3_id = compute_txid(aml_tx3)
 
-    # Block 4: Alice spends 60 change → 60 to Dave.
     aml_tx4 = make_transaction(
         inputs_info=[(aml_tx3_id, 1, alice_sk)],
         outputs=[
@@ -260,13 +232,11 @@ def main():
     append_block(chain_aml, aml_tx4)
     aml_tx4_id = compute_txid(aml_tx4)
 
-    # Block 5: Dave spends his tainted 25 (from block 2) → 25 to Bob.
     aml_tx5 = make_transaction(
         inputs_info=[(aml_tx2_id, 0, dave_sk)],
         outputs=[{"value": 25, "recipient": bob_pk}],
     )
     append_block(chain_aml, aml_tx5)
-    aml_tx5_id = compute_txid(aml_tx5)
 
     aml_path = os.path.join(chains_dir, "chain_aml.json")
     save_chain(chain_aml, aml_path)

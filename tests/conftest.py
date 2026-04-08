@@ -16,14 +16,34 @@ import os
 
 import pytest
 
-# Ensure project root is on the path so we can import solution modules.
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Ensure project root is on the path so we can import student modules.
+_project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, _project_root)
 
-from crypto_utils import keygen, sign
-from chain_utils import compute_txid, compute_block_hash, compute_signing_bytes
+# When a solutions/ directory is present (instructor testing), re-insert it
+# at position 0 so it takes priority over the project root stubs.
+_solutions_dir = os.path.join(_project_root, "solutions")
+if os.path.isdir(_solutions_dir):
+    # Always insert at 0 (even if already present elsewhere) so solutions
+    # stays ahead of the project root that was just inserted above.
+    if _solutions_dir in sys.path:
+        sys.path.remove(_solutions_dir)
+    sys.path.insert(0, _solutions_dir)
+    # Pre-import the solution modules so sys.modules is populated before
+    # pytest's prepend import mode can shadow them with project-root stubs.
+    import wallet            # noqa: F401, E402
+    import miner             # noqa: F401, E402
+    import signed_transaction  # noqa: F401, E402
 
-# Import from the reference solution so the fixtures are always correct.
-from solutions.miner import Miner
+from crypto_utils import keygen
+from chain_utils import compute_txid, compute_block_hash
+from models import Block, Blockchain, Transaction
+
+# Chain building uses the student's own signing implementation.
+# This means the conftest fixtures exercise the student's SignedTransaction
+# end-to-end: signtx is called to build the chain, and the miner
+# calls check_signature() as a black box when validating transactions.
+from signed_transaction import SignedTransaction
 
 
 # ---------------------------------------------------------------------------
@@ -32,27 +52,33 @@ from solutions.miner import Miner
 
 def _make_signed_tx(inputs_info, outputs):
     """
-    Build and sign a transaction.
+    Build and sign a transaction using the student's SignedTransaction.signtx().
 
     inputs_info: [(prev_txid, prev_out_idx, secret_key_hex), ...]
     outputs:     [{"value": int, "recipient": pk_hex}, ...]
+
+    Returns a SignedTransaction.
     """
-    tx = {
+    tx = Transaction.from_dict({
         "inputs": [
-            {"prev_txid": txid, "prev_out_idx": idx, "signature": None}
+            {"prev_txid": txid, "prev_out_idx": idx}
             for txid, idx, _ in inputs_info
         ],
         "outputs": outputs,
-    }
-    signing_bytes = compute_signing_bytes(tx)
-    for i, (_, _, sk) in enumerate(inputs_info):
-        tx["inputs"][i]["signature"] = sign(sk, signing_bytes)
-    return tx
+    })
+    secret_keys = [sk for _, _, sk in inputs_info]
+    return SignedTransaction.signtx(tx, secret_keys)
 
 
-def _append_block(chain, transaction):
+def _append_block(chain, signed_tx):
+    """
+    Append a signed transaction as a new block.
+
+    Accepts a SignedTransaction and stores only the transaction (without
+    signatures) in the block.
+    """
     prev_hash = compute_block_hash(chain[-1])
-    chain.append({"prev_hash": prev_hash, "transaction": transaction})
+    chain.append(Block(prev_hash=prev_hash, transaction=signed_tx.transaction))
     return chain
 
 
@@ -93,27 +119,27 @@ def genesis_block(keys):
     """
     Genesis block: Alice gets 100, Bob gets 50.
 
-    {
-        "prev_hash": None,
-        "transaction": {
-            "inputs": [],
-            "outputs": [
-                {"value": 100, "recipient": alice_pk},
-                {"value": 50,  "recipient": bob_pk},
+    Block(
+        prev_hash=None,
+        transaction=Transaction(
+            inputs=[],
+            outputs=[
+                TxOutput(value=100, recipient=alice_pk),
+                TxOutput(value=50,  recipient=bob_pk),
             ]
-        }
-    }
+        )
+    )
     """
     alice_pk = keys["alice"][1]
     bob_pk   = keys["bob"][1]
-    tx = {
+    tx = Transaction.from_dict({
         "inputs": [],
         "outputs": [
             {"value": 100, "recipient": alice_pk},
             {"value": 50,  "recipient": bob_pk},
         ],
-    }
-    return {"prev_hash": None, "transaction": tx}
+    })
+    return Block(prev_hash=None, transaction=tx)
 
 
 @pytest.fixture(scope="session")
@@ -123,14 +149,14 @@ def genesis_aml_block(keys):
     """
     alice_pk = keys["alice"][1]
     eve_pk   = keys["eve"][1]
-    tx = {
+    tx = Transaction.from_dict({
         "inputs": [],
         "outputs": [
             {"value": 100, "recipient": alice_pk},
             {"value": 50,  "recipient": eve_pk},
         ],
-    }
-    return {"prev_hash": None, "transaction": tx}
+    })
+    return Block(prev_hash=None, transaction=tx)
 
 
 # ---------------------------------------------------------------------------
@@ -159,22 +185,22 @@ def simple_chain(keys, genesis_block):
     carol_pk = keys["carol"][1]
     dave_pk  = keys["dave"][1]
 
-    chain = [genesis_block]
-    g_txid = compute_txid(genesis_block["transaction"])
+    chain = Blockchain([genesis_block])
+    g_txid = compute_txid(genesis_block.transaction)
 
     tx1 = _make_signed_tx(
         [(g_txid, 0, alice_sk)],
         [{"value": 40, "recipient": bob_pk}, {"value": 60, "recipient": alice_pk}],
     )
     _append_block(chain, tx1)
-    tx1_id = compute_txid(tx1)
+    tx1_id = compute_txid(tx1.transaction)
 
     tx2 = _make_signed_tx(
         [(g_txid, 1, bob_sk)],
         [{"value": 30, "recipient": carol_pk}, {"value": 20, "recipient": bob_pk}],
     )
     _append_block(chain, tx2)
-    tx2_id = compute_txid(tx2)
+    tx2_id = compute_txid(tx2.transaction)
 
     tx3 = _make_signed_tx(
         [(tx1_id, 0, bob_sk)],
@@ -218,8 +244,8 @@ def aml_chain(keys, genesis_aml_block):
     dave_sk,  dave_pk  = keys["dave"]
     eve_sk,   eve_pk   = keys["eve"]
 
-    chain = [genesis_aml_block]
-    g_txid = compute_txid(genesis_aml_block["transaction"])
+    chain = Blockchain([genesis_aml_block])
+    g_txid = compute_txid(genesis_aml_block.transaction)
 
     # Block 1: Eve → Carol
     tx1 = _make_signed_tx(
@@ -227,7 +253,7 @@ def aml_chain(keys, genesis_aml_block):
         [{"value": 50, "recipient": carol_pk}],
     )
     _append_block(chain, tx1)
-    tx1_id = compute_txid(tx1)
+    tx1_id = compute_txid(tx1.transaction)
 
     # Block 2: Carol → Dave + Carol
     tx2 = _make_signed_tx(
@@ -235,7 +261,7 @@ def aml_chain(keys, genesis_aml_block):
         [{"value": 25, "recipient": dave_pk}, {"value": 25, "recipient": carol_pk}],
     )
     _append_block(chain, tx2)
-    tx2_id = compute_txid(tx2)
+    tx2_id = compute_txid(tx2.transaction)
 
     # Block 3: Alice → Bob + Alice
     tx3 = _make_signed_tx(
@@ -243,7 +269,7 @@ def aml_chain(keys, genesis_aml_block):
         [{"value": 40, "recipient": bob_pk}, {"value": 60, "recipient": alice_pk}],
     )
     _append_block(chain, tx3)
-    tx3_id = compute_txid(tx3)
+    tx3_id = compute_txid(tx3.transaction)
 
     # Block 4: Alice → Dave
     tx4 = _make_signed_tx(
@@ -251,7 +277,7 @@ def aml_chain(keys, genesis_aml_block):
         [{"value": 60, "recipient": dave_pk}],
     )
     _append_block(chain, tx4)
-    tx4_id = compute_txid(tx4)
+    tx4_id = compute_txid(tx4.transaction)
 
     # Block 5: Dave (tainted) → Bob
     tx5 = _make_signed_tx(
@@ -283,17 +309,24 @@ def large_chain_and_head(keys):
     alice_pk = keys["alice"][1]
 
     N_FILLER = 500
-    genesis = {"prev_hash": None, "transaction": {"inputs": [], "outputs": []}}
-    chain = [genesis]
+    empty_tx = Transaction.from_dict({"inputs": [], "outputs": []})
+    genesis = Block(prev_hash=None, transaction=empty_tx)
+    chain = Blockchain([genesis])
     for _ in range(N_FILLER - 1):
         prev_hash = compute_block_hash(chain[-1])
-        chain.append({"prev_hash": prev_hash, "transaction": {"inputs": [], "outputs": []}})
+        chain.append(Block(
+            prev_hash=prev_hash,
+            transaction=Transaction.from_dict({"inputs": [], "outputs": []}),
+        ))
 
-    pre_scan_chain = list(chain)  # snapshot: first N_FILLER blocks
+    pre_scan_chain = Blockchain(list(chain.blocks))  # snapshot: first N_FILLER blocks
 
     # Append one block that pays Alice 42 coins.
-    new_tx = {"inputs": [], "outputs": [{"value": 42, "recipient": alice_pk}]}
+    new_tx = Transaction.from_dict({
+        "inputs": [],
+        "outputs": [{"value": 42, "recipient": alice_pk}],
+    })
     prev_hash = compute_block_hash(chain[-1])
-    full_chain = chain + [{"prev_hash": prev_hash, "transaction": new_tx}]
+    full_chain = Blockchain(list(chain.blocks) + [Block(prev_hash=prev_hash, transaction=new_tx)])
 
     return full_chain, pre_scan_chain

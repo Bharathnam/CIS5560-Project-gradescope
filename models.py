@@ -11,27 +11,64 @@ from dataclasses import dataclass
 from typing import Iterable
 
 
+# ---------------------------------------------------------------------------
+# Domain type wrappers
+#
+# Each type is a thin subclass of its underlying primitive (str or int), so
+# it can be used anywhere the primitive is expected with no conversion needed.
+# Use these in annotations and when constructing values for clarity.
+# ---------------------------------------------------------------------------
+
+class PublicKey(str):
+    """A compressed secp256k1 public key, hex-encoded (66 characters / 33 bytes)."""
+
+
+class SecretKey(str):
+    """A secp256k1 private scalar, hex-encoded (64 characters / 32 bytes)."""
+
+
+class Signature(str):
+    """A DER-encoded ECDSA signature, hex-encoded."""
+
+
+class TxID(str):
+    """A SHA-256 transaction ID, hex-encoded (64 characters)."""
+
+
+class BlockHash(str):
+    """A SHA-256 block hash, hex-encoded (64 characters)."""
+
+
+class Value(int):
+    """A coin amount (non-negative integer)."""
+
+
+class OutIndex(int):
+    """An output index within a transaction (non-negative integer)."""
+
+
+# ---------------------------------------------------------------------------
+# Dataclasses
+# ---------------------------------------------------------------------------
+
 @dataclass(frozen=True)
 class TxInput:
     """A reference to a previously created transaction output."""
 
-    prev_txid: str
-    prev_out_idx: int
-    signature: str | None
+    prev_txid: TxID
+    prev_out_idx: OutIndex
 
     def to_dict(self) -> dict:
         return {
             "prev_txid": self.prev_txid,
             "prev_out_idx": self.prev_out_idx,
-            "signature": self.signature,
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> "TxInput":
         return cls(
-            prev_txid=data["prev_txid"],
-            prev_out_idx=data["prev_out_idx"],
-            signature=data.get("signature"),
+            prev_txid=TxID(data["prev_txid"]),
+            prev_out_idx=OutIndex(data["prev_out_idx"]),
         )
 
 
@@ -39,15 +76,15 @@ class TxInput:
 class TxOutput:
     """A newly created coin allocation."""
 
-    value: int
-    recipient: str
+    value: Value
+    recipient: PublicKey
 
     def to_dict(self) -> dict:
         return {"value": self.value, "recipient": self.recipient}
 
     @classmethod
     def from_dict(cls, data: dict) -> "TxOutput":
-        return cls(value=data["value"], recipient=data["recipient"])
+        return cls(value=Value(data["value"]), recipient=PublicKey(data["recipient"]))
 
 
 @dataclass
@@ -75,7 +112,7 @@ class Transaction:
 class Block:
     """A block in the chain, linking to the previous block via prev_hash."""
 
-    prev_hash: str | None
+    prev_hash: BlockHash | None
     transaction: Transaction
 
     def to_dict(self) -> dict:
@@ -86,8 +123,9 @@ class Block:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Block":
+        ph = data.get("prev_hash")
         return cls(
-            prev_hash=data.get("prev_hash"),
+            prev_hash=BlockHash(ph) if ph is not None else None,
             transaction=Transaction.from_dict(data["transaction"]),
         )
 
@@ -104,8 +142,11 @@ class Blockchain:
     def __len__(self) -> int:
         return len(self.blocks)
 
-    def __getitem__(self, index: int) -> Block:
-        return self.blocks[index]
+    def __getitem__(self, index):
+        result = self.blocks[index]
+        if isinstance(index, slice):
+            return Blockchain(result)
+        return result
 
     @property
     def tip(self) -> Block:

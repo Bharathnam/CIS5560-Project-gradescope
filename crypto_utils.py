@@ -92,6 +92,25 @@ def verify(public_key_hex: str, message_bytes: bytes, signature_hex: str) -> boo
 # Hashing
 # ---------------------------------------------------------------------------
 
+def derive_public_key(secret_key_hex: str) -> str:
+    """
+    Derive the compressed secp256k1 public key from a private key.
+
+    Args:
+        secret_key_hex: 64-character hex string (32-byte private scalar).
+
+    Returns:
+        66-character hex string (33-byte compressed SEC public key).
+    """
+    sk_int = int(secret_key_hex, 16)
+    private_key = ec.derive_private_key(sk_int, ec.SECP256K1())
+    pk_bytes = private_key.public_key().public_bytes(
+        serialization.Encoding.X962,
+        serialization.PublicFormat.CompressedPoint,
+    )
+    return pk_bytes.hex()
+
+
 def sha256(data: bytes) -> bytes:
     """Return the 32-byte SHA-256 digest of data."""
     return hashlib.sha256(data).digest()
