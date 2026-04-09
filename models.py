@@ -3,12 +3,24 @@ models.py - Core blockchain data model classes.
 
 These classes make transaction, block, and blockchain structure explicit for
 students while remaining compatible with existing dict/list-based utilities.
+
+Key design notes
+----------------
+- `RawTransaction` is the minimal transaction data model (inputs + outputs only).
+  It is used internally for deserialization and for constructing genesis blocks.
+  The student-facing `Transaction` class (with authorization methods) lives in
+  transaction.py.
+- `Block.transaction` stores the full Transaction object (including any in-memory
+  authentication material set by the student's implementation).
+- Coin recipients are stored as plain `str` values.  The student's concrete
+  `address` type (defined in address.py) is a str subclass, so equality
+  comparisons work across both.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterable
+from typing import Any, Iterable
 
 
 # ---------------------------------------------------------------------------
@@ -16,33 +28,7 @@ from typing import Iterable
 #
 # Each type is a thin subclass of its underlying primitive (str or int), so
 # it can be used anywhere the primitive is expected with no conversion needed.
-# Use these in annotations and when constructing values for clarity.
 # ---------------------------------------------------------------------------
-
-class PublicKey(str):
-    """A compressed secp256k1 public key, hex-encoded (66 characters / 33 bytes)."""
-
-    def __new__(cls, value: str) -> "PublicKey":
-        if len(value) != 66:
-            raise ValueError(
-                f"PublicKey must be 66 hex characters (33 bytes); got {len(value)}"
-            )
-        return super().__new__(cls, value)
-
-
-class SecretKey(str):
-    """A secp256k1 private scalar, hex-encoded (64 characters / 32 bytes)."""
-
-    def __new__(cls, value: str) -> "SecretKey":
-        if len(value) != 64:
-            raise ValueError(
-                f"SecretKey must be 64 hex characters (32 bytes); got {len(value)}"
-            )
-        return super().__new__(cls, value)
-
-
-class Signature(str):
-    """A DER-encoded ECDSA signature, hex-encoded (variable length)."""
 
 
 class TxID(str):
@@ -115,43 +101,71 @@ class TxOutput:
     """A newly created coin allocation."""
 
     value: Value
-    recipient: PublicKey
+    recipient: str
 
     def to_dict(self) -> dict:
         return {"value": self.value, "recipient": self.recipient}
 
     @classmethod
     def from_dict(cls, data: dict) -> "TxOutput":
-        return cls(value=Value(data["value"]), recipient=PublicKey(data["recipient"]))
+        return cls(value=Value(data["value"]), recipient=str(data["recipient"]))
 
 
 @dataclass
-class TransactionContents:
-    """The unsigned contents of a transaction: inputs and outputs."""
+class RawTransaction:
+    """
+    Minimal transaction data model: inputs and outputs only.
 
-    inputs: list[TxInput]
-    outputs: list[TxOutput]
+    Used internally for deserializing blocks from JSON and for constructing
+    genesis transactions.  The student-facing Transaction class — which adds
+    authorization methods — is defined in transaction.py.
+
+    Serialization (to_dict / from_dict) covers only the core fields so that
+    compute_txid is a pure function of the value-transfer structure and
+    compute_block_hash is stable across save/load cycles.
+    """
+
+    txinputs: list[TxInput]
+    txoutputs: list[TxOutput]
 
     def to_dict(self) -> dict:
         return {
-            "inputs": [inp.to_dict() for inp in self.inputs],
-            "outputs": [out.to_dict() for out in self.outputs],
+            "txinputs": [inp.to_dict() for inp in self.txinputs],
+            "txoutputs": [out.to_dict() for out in self.txoutputs],
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> "TransactionContents":
+    def from_dict(cls, data: dict) -> "RawTransaction":
         return cls(
-            inputs=[TxInput.from_dict(inp) for inp in data.get("inputs", [])],
-            outputs=[TxOutput.from_dict(out) for out in data.get("outputs", [])],
+            txinputs=[TxInput.from_dict(inp) for inp in data.get("txinputs", [])],
+            txoutputs=[TxOutput.from_dict(out) for out in data.get("txoutputs", [])],
         )
+
+
+# Alias kept so that chain_utils and other infrastructure can refer to the
+# base transaction type without caring whether it is Raw or student-extended.
+Transaction = RawTransaction
 
 
 @dataclass
 class Block:
-    """A block in the chain, linking to the previous block via prev_hash."""
+    """A block in the chain, linking to the previous block via prev_hash.
+
+    For non-genesis blocks, ``prev_hash`` is the SHA-256 hash of the preceding
+    block (a 64-character lowercase hex string).
+
+    For genesis blocks, ``prev_hash`` is a unique 64-character hex string
+    derived from a timestamp at block-creation time.  It is **never** ``None``
+    in newly constructed chains — the ``None`` case is retained only for
+    deserialising legacy JSON files.
+
+    ``transaction`` stores the full Transaction object (including any
+    authentication material attached in-memory by the student's implementation).
+    Only the core fields (txinputs, txoutputs) are written to JSON.
+    """
 
     prev_hash: BlockHash | None
-    transaction: TransactionContents
+    transaction: Any  # full Transaction object (from transaction.py; includes any in-memory authorization data)
 
     def to_dict(self) -> dict:
         return {
@@ -164,7 +178,7 @@ class Block:
         ph = data.get("prev_hash")
         return cls(
             prev_hash=BlockHash(ph) if ph is not None else None,
-            transaction=TransactionContents.from_dict(data["transaction"]),
+            transaction=Transaction.from_dict(data["transaction"]),
         )
 
 

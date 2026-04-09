@@ -1,5 +1,5 @@
 """
-solutions/miner.py — Reference implementation of miner.py.
+solutions/validator.py — Reference implementation of validator.py.
 
 FOR INSTRUCTOR USE ONLY. Do not distribute to students.
 """
@@ -7,13 +7,14 @@ FOR INSTRUCTOR USE ONLY. Do not distribute to students.
 from __future__ import annotations
 
 from chain_utils import parse_transaction, compute_block_hash, compute_txid
-from models import Block, Blockchain, TransactionContents, PublicKey
+from models import Block, Blockchain
+from address import address
 from transaction import Transaction
 
 
-class Miner:
+class Validator:
     """
-    A stateful miner that maintains a blockchain and its UTXO set.
+    A stateful validator that maintains a blockchain and its UTXO set.
 
     Attributes:
         chain (Blockchain): The chain of Block objects, genesis at index 0.
@@ -30,31 +31,25 @@ class Miner:
             cannot predict the hash seed cannot craft txid strings that all map to
             the same bucket, so worst-case behaviour cannot be forced from outside.
             Average-case dict operations are O(1); lookup by outpoint is O(1).
-
-            Alternative: a balanced BST (e.g., a sorted list + bisect, or a
-            third-party sortedcontainers.SortedDict) gives O(log n) worst-case
-            regardless of key values, at the cost of higher constant factors.
         """
         self.chain: Blockchain = Blockchain([genesis_block])
         tx = parse_transaction(genesis_block)
         txid = compute_txid(tx)
         self.utxo_set: dict[tuple[str, int], dict] = {}
-        for i, output in enumerate(tx.outputs):
+        for i, output in enumerate(tx.txoutputs):
             self.utxo_set[(txid, i)] = {
                 "value": output.value,
                 "recipient": output.recipient,
             }
 
-    def _apply_transaction(self, transaction: TransactionContents) -> None:
-        txid = compute_txid(transaction)
+    def _apply_transaction(self, tx: Transaction) -> None:
+        txid = compute_txid(tx)
 
-        # Remove consumed outpoints.
-        for inp in transaction.inputs:
+        for inp in tx.txinputs:
             key = (inp.prev_txid, inp.prev_out_idx)
             del self.utxo_set[key]
 
-        # Insert new outpoints.
-        for i, output in enumerate(transaction.outputs):
+        for i, output in enumerate(tx.txoutputs):
             self.utxo_set[(txid, i)] = {
                 "value": output.value,
                 "recipient": output.recipient,
@@ -63,21 +58,20 @@ class Miner:
     def validate_transaction(
         self,
         signed_tx: Transaction,
-        blocklist: set[PublicKey],
+        blocklist: set[address],
     ) -> None:
-        transaction = signed_tx.transaction
-        inputs = transaction.inputs
-        outputs = transaction.outputs
+        txinputs = signed_tx.txinputs
+        txoutputs = signed_tx.txoutputs
 
         # 1. No duplicate input outpoints.
-        input_keys = [(inp.prev_txid, inp.prev_out_idx) for inp in inputs]
+        input_keys = [(inp.prev_txid, inp.prev_out_idx) for inp in txinputs]
         if len(input_keys) != len(set(input_keys)):
             raise ValueError("Transaction contains duplicate input outpoints.")
 
         # 2. All inputs reference existing UTXOs; collect owners and total value.
-        input_owners: list[PublicKey] = []
+        input_addresses: list[address] = []
         input_total = 0
-        for inp in inputs:
+        for inp in txinputs:
             key = (inp.prev_txid, inp.prev_out_idx)
             if key not in self.utxo_set:
                 raise ValueError(
@@ -85,24 +79,22 @@ class Miner:
                     f"txid={inp.prev_txid[:16]}... idx={inp.prev_out_idx}"
                 )
             utxo = self.utxo_set[key]
-            input_owners.append(utxo["recipient"])
+            input_addresses.append(utxo["recipient"])
             input_total += utxo["value"]
 
         # 3. Authorization — treated as a complete black box.
-        #    The miner does not inspect signing internals; it only calls
-        #    check_authorization() with the list of UTXO owners.
-        if not signed_tx.check_authorization(input_owners):
+        if not signed_tx.check_authorization(input_addresses):
             raise ValueError("Authorization check failed.")
 
         # 4. Value conservation.
-        output_total = sum(out.value for out in outputs)
+        output_total = sum(out.value for out in txoutputs)
         if input_total != output_total:
             raise ValueError(
                 f"Value not conserved: input sum={input_total}, output sum={output_total}."
             )
 
         # 5. AML: no output may pay to a blocklisted address.
-        for out in outputs:
+        for out in txoutputs:
             if out.recipient in blocklist:
                 raise ValueError(
                     f"AML violation: output pays to blocklisted address "
@@ -112,7 +104,7 @@ class Miner:
     def append_block(
         self,
         signed_tx: Transaction,
-        blocklist: set[PublicKey] | None = None,
+        blocklist: set[address] | None = None,
     ) -> None:
         if blocklist is None:
             blocklist = set()
@@ -120,10 +112,10 @@ class Miner:
         # Raises ValueError if invalid — let it propagate unchanged.
         self.validate_transaction(signed_tx, blocklist)
 
-        transaction = signed_tx.transaction
         prev_hash = compute_block_hash(self.chain[-1])
-        # Blocks store only the transaction — signatures are not persisted.
-        new_block = Block(prev_hash=prev_hash, transaction=transaction)
+        # Store the full signed transaction in the block (including any
+        # in-memory authentication material).
+        new_block = Block(prev_hash=prev_hash, transaction=signed_tx)
 
         self.chain.append(new_block)
-        self._apply_transaction(transaction)
+        self._apply_transaction(signed_tx)

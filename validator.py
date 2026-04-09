@@ -1,15 +1,20 @@
 from __future__ import annotations
 
-from models import Block, Blockchain, PublicKey
+from models import Block, Blockchain
+from address import address
 
 from chain_utils import compute_block_hash, compute_txid
 
 from transaction import Transaction
 
 
-class Miner:
+class Validator:
     """
-    A stateful miner that maintains a blockchain and its UTXO set.
+    A stateful validator that maintains a blockchain and its UTXO set.
+
+    The validator is the chain authority: it receives proposed transactions,
+    validates them against all applicable rules, and appends valid ones to
+    the chain as new blocks.
 
     Attributes:
         chain (Blockchain): The chain of Block objects, genesis at index 0.
@@ -18,7 +23,7 @@ class Miner:
     def __init__(self, genesis_block: Block) -> None:
         raise NotImplementedError
 
-    def validate_transaction(self, signed_tx: Transaction, blocklist: set[PublicKey]) -> None:
+    def validate_transaction(self, signed_tx: Transaction, blocklist: set[address]) -> None:
         """
         Validate a signed transaction against the current UTXO set.
 
@@ -31,12 +36,13 @@ class Miner:
         """
         raise NotImplementedError
 
-    def append_block(self, signed_tx: Transaction, blocklist: set[PublicKey] | None = None) -> None:
+    def append_block(self, signed_tx: Transaction, blocklist: set[address] | None = None) -> None:
         """
         Validate signed_tx and, if valid, append a new Block to self.chain.
 
         The new block's prev_hash must equal compute_block_hash(self.chain[-1]).
-        Only the transaction is stored in the block — signatures are not persisted.
+        The full signed transaction (including any in-memory authentication
+        material) is stored in the block.
         If blocklist is None, treat it as an empty set (no AML check).
         Raises ValueError (unchanged chain) if the transaction is invalid.
         """

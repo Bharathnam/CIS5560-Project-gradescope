@@ -27,7 +27,7 @@ import sys
 # Allow running from the project root without installing the package.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from crypto_utils import keygen
+from crypto_utils import SignScheme
 from chain_utils import compute_txid, compute_block_hash, save_chain
 
 # Use the reference implementation so chain generation does not depend on
@@ -87,11 +87,11 @@ def main():
     os.makedirs(chains_dir, exist_ok=True)
 
     print("Generating keypairs...")
-    alice_sk, alice_pk = keygen()
-    bob_sk,   bob_pk   = keygen()
-    carol_sk, carol_pk = keygen()
-    dave_sk,  dave_pk  = keygen()
-    eve_sk,   eve_pk   = keygen()   # Eve will be blocklisted
+    alice_pk, alice_sk = SignScheme.keygen()
+    bob_pk,   bob_sk   = SignScheme.keygen()
+    carol_pk, carol_sk = SignScheme.keygen()
+    dave_pk,  dave_sk  = SignScheme.keygen()
+    eve_pk,   eve_sk   = SignScheme.keygen()   # Eve will be blocklisted
 
     keys = {
         "alice": {"secret_key": alice_sk, "public_key": alice_pk},

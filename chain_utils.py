@@ -13,7 +13,7 @@ Provides:
 import hashlib
 import json
 
-from models import Block, Blockchain, TransactionContents, BlockHash, TxID, PublicKey
+from models import Block, Blockchain, Transaction, BlockHash, TxID
 
 
 # ---------------------------------------------------------------------------
@@ -50,15 +50,15 @@ def parse_chain(path: str) -> Blockchain:
     return Blockchain([Block.from_dict(b) for b in raw])
 
 
-def parse_transaction(block: Block) -> TransactionContents:
+def parse_transaction(block: Block) -> Transaction:
     """
-    Extract and return the TransactionContents from a Block.
+    Extract and return the Transaction from a Block.
 
     Args:
         block: A Block object.
 
     Returns:
-        The TransactionContents stored in this block.
+        The Transaction stored in this block.
     """
     return block.transaction
 
@@ -72,6 +72,10 @@ def compute_block_hash(block: Block) -> BlockHash:
     Compute the canonical SHA-256 hex hash of a block.
 
     This hash covers both the ``prev_hash`` and ``transaction`` fields.
+    The transaction is serialized via its ``to_dict()`` method, which covers
+    txinputs and txoutputs (authentication material is not included in the
+    on-disk representation).
+
     It is the value stored in the next block's ``prev_hash`` field.
 
     Args:
@@ -84,16 +88,17 @@ def compute_block_hash(block: Block) -> BlockHash:
     return BlockHash(hashlib.sha256(serialized).hexdigest())
 
 
-def compute_txid(transaction: TransactionContents) -> TxID:
+def compute_txid(transaction: Transaction) -> TxID:
     """
     Compute the canonical txid of a transaction.
 
-    The txid is the SHA-256 hash of the canonical JSON of the transaction.
-    Transactions do not carry signatures, so the txid is a pure function of
-    the transaction's inputs and outputs.
+    The txid is the SHA-256 hash of the canonical JSON of the transaction's
+    core fields (txinputs and txoutputs).  Authentication material is excluded
+    so the txid is a pure function of the transaction's value-transfer structure
+    and can be computed before or after authorization.
 
     Args:
-        transaction: A TransactionContents object.
+        transaction: A Transaction object (from transaction.py or models.RawTransaction).
 
     Returns:
         Lowercase hex SHA-256 digest (64 characters).
@@ -106,21 +111,21 @@ def compute_txid(transaction: TransactionContents) -> TxID:
 # Blocklist
 # ---------------------------------------------------------------------------
 
-def load_blocklist(path: str) -> set[PublicKey]:
+def load_blocklist(path: str) -> set[str]:
     """
     Load a blocklist JSON file.
 
-    The file must contain a JSON array of compressed secp256k1 public key
-    hex strings.
+    The file must contain a JSON array of address strings (e.g., compressed
+    secp256k1 public key hex strings when using the signature scheme).
 
     Args:
         path: File system path to the blocklist JSON file.
 
     Returns:
-        A set of PublicKey values.
+        A set of address strings.
     """
     with open(path, "r", encoding="utf-8") as fh:
-        return {PublicKey(pk) for pk in json.load(fh)}
+        return {str(addr) for addr in json.load(fh)}
 
 
 # ---------------------------------------------------------------------------

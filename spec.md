@@ -16,9 +16,9 @@ A **blockchain** is a data structure that stores a list of records in a way that
 
 Each record in the list is called a **block**. A block contains some data (in a cryptocurrency context, usually a transaction) and a **hash** of the previous block. A hash is a fixed-length fingerprint computed from a piece of data: the same input always produces the same fingerprint, but even a tiny change to the input produces a completely different one. By embedding the previous block's hash in the current block, every block is chained to every block before it. If someone tries to alter an old block, its hash changes — which breaks the link to the next block, and to every block after that. This makes the history tamper-evident without requiring a trusted central authority.
 
-The very first block has no predecessor, so its "previous hash" is simply `null`. This block is called the **genesis block**.
+The very first block has no predecessor, so its "previous hash" is set to a unique value derived from a timestamp at the time the block is created. This block is called the **genesis block**.
 
-In a real-world system like Bitcoin, many computers each maintain their own copy of the chain and must agree on which chain is the "true" one. This agreement mechanism is called a **consensus protocol**. Our project does not use one — there is a single authoritative chain and a single miner maintaining it.
+In a real-world system like Bitcoin, many computers each maintain their own copy of the chain and must agree on which chain is the "true" one. This agreement mechanism is called a **consensus protocol**. Our project does not use one — there is a single authoritative chain and a single party maintaining it.
 
 ---
 
@@ -26,19 +26,32 @@ In a real-world system like Bitcoin, many computers each maintain their own copy
 
 In a blockchain-based currency, a **coin** (or more precisely, a coin output) is a record that says: *"some amount of value belongs to this address."* Coins are not physical objects or even stored as a balance somewhere. They are entries in the ledger that have been created (as an output of some past transaction) and not yet consumed (spent as an input to a later transaction).
 
-The quantity of a coin is its **value** — an integer in our system. A coin is always associated with a **recipient**, which is a public key that identifies who owns it.
+The quantity of a coin is its **value** — an integer in our system. A coin is always associated with a **recipient**, which is a key or identifier that names who owns it.
 
 ---
 
-### What is a Miner?
+### What is a Transaction?
 
-In a blockchain system, a **miner** is responsible for:
+A **transaction** is the mechanism by which coins move from one owner to another. It has two parts:
+
+- **Inputs** — references to existing coins that the sender wants to spend. Each input names a specific coin output from a previous transaction.
+- **Outputs** — new coin allocations created by this transaction, each specifying a value and a recipient.
+
+For a transaction to be valid, the sender must *prove* they own the coins they are spending. This proof is called **authorization**. The validator checks this authorization before accepting the transaction.
+
+A transaction that creates coins without consuming any inputs is called a **genesis transaction**. Every coin in the system is ultimately traceable back to one.
+
+---
+
+### What is a Validator?
+
+In a blockchain system, a **validator** is responsible for:
 
 1. Receiving proposed transactions from users.
 2. **Validating** those transactions — checking that the sender owns the coins they are trying to spend, that no coins are created from thin air, and that no rules are violated.
 3. **Appending** valid transactions to the chain as new blocks.
 
-In a real network, many miners compete to add the next block (in proof-of-work systems, by solving a computational puzzle). The winner earns a reward. In our project, there is no competition and no reward — just a single miner that validates and appends.
+In a real network with proof-of-work, many competing nodes race to add the next block and earn a reward. Our project does not use proof-of-work or any mining mechanism — there is a single authoritative validator that validates and appends.
 
 ---
 
@@ -46,27 +59,11 @@ In a real network, many miners compete to add the next block (in proof-of-work s
 
 A **wallet** is the user-facing component of a blockchain system. Its core responsibilities are:
 
-1. **Generating and storing a keypair** — a private key (kept secret) and a corresponding public key (shared as your address). The public key is how others send coins to you; the private key is how you prove you own them.
+1. **Generating and storing key material** — an address (shared, so others can send coins to you) and an authorization key (kept secret, so you can prove you own them).
 2. **Scanning the blockchain** to find which outputs belong to you and which are still unspent.
 3. **Building transactions** that spend your coins to pay others.
 
-Because your private key is the only thing that lets you spend your coins, losing it means losing your coins forever. This is why wallet software must support saving the wallet to an encrypted file and loading it back in a new session.
-
----
-
-### ECDSA and secp256k1
-
-Our project uses the same cryptographic primitives as Bitcoin.
-
-**ECDSA (Elliptic Curve Digital Signature Algorithm)** is a method for creating and verifying digital signatures. A digital signature lets you prove — without revealing your private key — that you authorized a particular message. Anyone with your public key can verify the signature. In our system, signatures are used to prove that the person spending a coin is its rightful owner.
-
-**secp256k1** is the specific elliptic curve that defines the mathematical group used by ECDSA in Bitcoin (and in our project). You do not need to understand the underlying math. What matters practically:
-
-- The **private key** is a 32-byte secret number. It is used to create signatures.
-- The **public key** is a 33-byte value (in "compressed" form) derived from the private key. It is used to verify signatures and serves as your on-chain address.
-- Given a public key, it is computationally infeasible to recover the private key.
-
-The provided `crypto_utils.py` abstracts all of this for you with `keygen()`, `derive_public_key()`, `sign()`, and `verify()`. **Read the docstrings in that file carefully** — they describe the exact input and output formats for every function.
+Because your authorization key is the only thing that lets you spend your coins, losing it means losing your coins forever. This is why wallet software must support saving the wallet to an encrypted file and loading it back in a new session.
 
 ---
 
@@ -87,11 +84,11 @@ The only exception is the **genesis transaction** — the very first transaction
 
 ### Anti-Money Laundering (AML)
 
-AML is the practice of preventing proceeds from illegal activity from circulating freely. In this system, a **blocklist** is a set of public key addresses associated with sanctioned entities.
+AML is the practice of preventing proceeds from illegal activity from circulating freely. In this system, a **blocklist** is a set of addresses associated with sanctioned entities.
 
 The system enforces AML at two levels:
 
-1. **Miner-side (preventive):** The miner refuses to include any transaction that pays an output to a blocklisted address. This stops new tainted funds from entering circulation.
+1. **Validator-side (preventive):** The validator refuses to include any transaction that pays an output to a blocklisted address. This stops new tainted funds from entering circulation.
 
 2. **Wallet-side (analytical):** Even if tainted funds already exist on the chain, a wallet owner may want to know whether any of their own coins can be traced back to a blocklisted address. A coin is **tainted** if any output anywhere in its full ancestry (following transaction inputs recursively back to genesis) was ever paid to a blocklisted address.
 
@@ -136,13 +133,18 @@ Before writing any code, read through these files:
 
 | File | Purpose |
 |------|---------|
-| `crypto_utils.py` | Key generation, public key derivation, signing, verification, KDF, encryption/decryption |
+| `crypto_utils.py` | Key generation, signing/MAC, verification, KDF, encryption/decryption |
 | `chain_utils.py` | Block/transaction parsing and hashing helpers |
-| `models.py` | Data model classes: `TransactionContents`, `Block`, `Blockchain`, and domain types |
+| `models.py` | Data model classes: `RawTransaction`, `Block`, `Blockchain`, and domain types |
+| `address.py` | Defines `address` and `authkey` types and `generate_addr_and_key()` |
 | `transaction.py` | Your implementation stub for the `Transaction` class |
-| `miner.py` | Your implementation stub for the `Miner` class |
+| `validator.py` | Your implementation stub for the `Validator` class |
 | `wallet.py` | Your implementation stub for the `Wallet` class |
 | `tests/test_micro.py` | The student-facing test suite |
+
+---
+
+> **Implementation order:** `address.py` must be the first file you implement. Every other file (`transaction.py`, `validator.py`, `wallet.py`) imports `address` and `authkey` from `address.py` at module scope, so those imports will fail until `address.py` is at least partially complete. Assign `address` and `authkey` before writing or running anything else.
 
 ---
 
@@ -150,15 +152,16 @@ Before writing any code, read through these files:
 
 ### What You Are Building
 
-In this project you will implement three interacting components of a simplified, local blockchain system in Python:
+In this project you will implement four interacting components of a simplified, local blockchain system in Python:
 
 | Component | File | What you implement |
 |-----------|------|--------------------|
+| **Address types** | `address.py` | The `address` and `authkey` type bindings and keypair generation |
 | **Transaction** | `transaction.py` | Transaction authorization and verification |
-| **Miner** | `miner.py` | UTXO tracking, transaction validation, block appending |
+| **Validator** | `validator.py` | UTXO tracking, transaction validation, block appending |
 | **Wallet** | `wallet.py` | Encrypted key storage, chain scanning, taint classification, transaction construction |
 
-All three files are provided as stubs. Your task is to implement every method marked `raise NotImplementedError`. You are free to add helper methods, attributes, or internal data structures — the only requirement is that the public API (method names and signatures) stays exactly as specified.
+All four files are provided as stubs. Your task is to implement every method or assignment marked with a `TODO` comment or `raise NotImplementedError`. You are free to add helper methods, attributes, or internal data structures — the only requirement is that the public API (method names and signatures) stays exactly as specified.
 
 You may import from `crypto_utils`, `chain_utils`, `models`, and the Python standard library. **Do not add third-party packages.**
 
@@ -166,9 +169,11 @@ The following files are provided and **must not be modified**:
 
 | File | Purpose |
 |------|---------|
-| `crypto_utils.py` | Cryptographic primitives (keygen, sign, verify, KDF, AES-GCM) |
+| `crypto_utils.py` | Authentication schemes, encryption schemes, KDF, hashing, and supporting key/ciphertext classes |
 | `chain_utils.py` | Block/transaction parsing and hashing helpers |
 | `models.py` | Data model classes |
+
+> **Note on genesis blocks:** The genesis block's `prev_hash` is **not** `null`/`None`. Instead, each genesis block receives a unique 64-character hex value derived from a timestamp at the time it is created. This ensures that two chains with identical transaction contents but different genesis blocks have completely different block hashes at every position, which is a prerequisite for correct chain-identity checking in `scan_for_coins`.
 
 ---
 
@@ -176,13 +181,13 @@ The following files are provided and **must not be modified**:
 
 The three components have distinct roles and interact through well-defined interfaces:
 
-**`Transaction`** (`transaction.py`) is the authorization layer. Before any transaction can be submitted to the miner, it must be authorized by the private key owners of the coins being spent. `Transaction` wraps unsigned transaction contents with whatever authorization data your scheme requires. The miner treats this as a black box: it asks `Transaction` whether the authorization is valid and acts on the boolean result.
+**`Transaction`** (`transaction.py`) is the authorization layer. Before any transaction can be submitted to the validator, it must be authorized by the owners of the coins being spent. `Transaction` wraps unsigned transaction contents with whatever authorization data your implementation requires. The validator treats this as a black box: it asks `Transaction` whether the authorization is valid and acts on the boolean result.
 
-**`Miner`** (`miner.py`) is the chain authority. It maintains the blockchain and the set of currently unspent outputs (the UTXO set). When a user submits a `Transaction`, the miner validates it against all applicable rules and, if valid, appends it to the chain as a new block.
+**`Validator`** (`validator.py`) is the chain authority. It maintains the blockchain and the set of currently unspent outputs (the UTXO set). When a user submits a `Transaction`, the validator validates it against all applicable rules and, if valid, appends it to the chain as a new block.
 
 **`Wallet`** (`wallet.py`) is the user-facing client. It generates and securely stores a keypair, scans the blockchain to discover which coins belong to it, classifies those coins by taint status, and constructs transactions to spend them.
 
-**Data models** (`models.py`) define the shared data structures — `Block`, `Blockchain`, `TransactionContents`, and supporting types — used throughout the system.
+**Data models** (`models.py`) define the shared data structures — `Block`, `Blockchain`, `RawTransaction`, and supporting types — used throughout the system.
 
 **Provided utilities** (`crypto_utils.py`, `chain_utils.py`) give you the low-level building blocks. You do not need to implement any cryptography yourself.
 
@@ -193,7 +198,7 @@ The three components have distinct roles and interact through well-defined inter
 Our chain follows the general blockchain structure described in §1: an ordered, append-only list of blocks, each linked to its predecessor by a hash. Two simplifications apply to this project:
 
 - **One transaction per block.** Real blockchains batch many transactions into each block. Ours contains exactly one, which keeps the data model simple.
-- **No consensus, no networking.** There is a single `Miner` instance that maintains the only copy of the chain. There are no competing miners and no proof-of-work puzzle to solve.
+- **No consensus, no networking.** There is a single `Validator` instance that maintains the only copy of the chain. There are no competing validators and no proof-of-work puzzle to solve.
 
 ---
 
@@ -201,34 +206,34 @@ Our chain follows the general blockchain structure described in §1: an ordered,
 
 Our project uses the UTXO model described in §1. Concretely, a transaction contains:
 
-- **inputs** — references to previously created outputs, each identified by a `prev_txid` (the transaction ID of the prior transaction) and a `prev_out_idx` (the index of the specific output within that transaction).
-- **outputs** — new coin allocations, each specifying a `value` (integer) and a `recipient` (a compressed secp256k1 public key).
+- **txinputs** — references to previously created outputs, each identified by a `prev_txid` (the transaction ID of the prior transaction) and a `prev_out_idx` (the index of the specific output within that transaction).
+- **txoutputs** — new coin allocations, each specifying a `value` (integer) and a `recipient` (an `address`).
 
-Transactions themselves do **not** carry authorization data. Authorization is held separately in the `Transaction` wrapper. This clean separation means a transaction's identity — its **txid** — is purely a function of its inputs and outputs, not of how it was authorized.
-
-Output recipients in a transaction do **not** need to be unique. The same recipient may appear in multiple outputs in the same transaction. This is why inputs reference outputs by `(prev_txid, prev_out_idx)` rather than by recipient public key.
+`Transaction` (defined in `transaction.py`) stores `txinputs`, `txoutputs`, and whatever authorization data your scheme requires. Because `Transaction.to_dict()` returns only the inputs and outputs, a transaction's identity — its **txid** — is purely a function of its inputs and outputs, not of how it was authorized. This means txids remain stable whether the transaction is in-memory (with auth data) or deserialized from the chain.
 
 The `models.py` file defines:
 
 ```python
 TxInput(prev_txid: TxID, prev_out_idx: OutIndex)
-TxOutput(value: Value, recipient: PublicKey)
-TransactionContents(inputs: list[TxInput], outputs: list[TxOutput])
-Block(prev_hash: BlockHash | None, transaction: TransactionContents)
+TxOutput(value: Value, recipient: address)
+RawTransaction(txinputs: list[TxInput], txoutputs: list[TxOutput])
+Block(prev_hash: BlockHash, transaction: Any)   # full Transaction stored in-memory
 Blockchain(blocks: list[Block])
 ```
 
+`RawTransaction` is the minimal data model used internally for deserialization (e.g. when loading blocks from disk) and for constructing genesis transactions. The student-facing `Transaction` — which adds authorization methods — is defined in `transaction.py` and is what you instantiate directly in your code.
+
 Each class provides `to_dict()` / `from_dict()` helpers for JSON serialization. The `chain_utils` hashing functions (`compute_block_hash`, `compute_txid`) accept the typed objects directly. `Blockchain` supports Python indexing and slicing — `chain[i]` returns a `Block`, and `chain[i:]` returns a new `Blockchain` (not a plain list).
 
-The domain wrapper types (`PublicKey`, `SecretKey`, `TxID`, `BlockHash`, `Signature`, `Value`, `OutIndex`) enforce correct sizes at construction time and can be used anywhere their underlying primitive (`str` or `int`) is accepted.
+The domain wrapper types (`TxID`, `BlockHash`, `Value`, `OutIndex`) can be used anywhere their underlying primitive (`str` or `int`) is accepted. The `address` and `authkey` types are defined in `address.py` — see §4.1 for the full specification. Note that `TxOutput.recipient` is stored as plain `str` in the `models.py` implementation — this keeps `models.py` independent of student code in `address.py`. Because your `address` type will be a `str` subclass, equality comparisons such as `output.recipient == self.get_address()` work correctly across both.
 
-A **transaction identifier** (`txid`) is the SHA-256 hash of the canonical JSON of the transaction, encoded as a 64-character lowercase hex string. `compute_txid(transaction)` from `chain_utils.py` computes this for you.
+A **transaction identifier** (`txid`) is the SHA-256 hash of the canonical JSON of the transaction's core fields (txinputs and txoutputs only), encoded as a 64-character lowercase hex string. `compute_txid(transaction)` from `chain_utils.py` computes this for you.
 
 ---
 
 ### Implementation Note
 
-The test suite — both the public tests and the private grading tests — builds test chains using `Transaction.authorize_tx()`. If `Transaction` is not yet implemented, the `Miner` and `Wallet` tests will not run correctly regardless of how well those components are otherwise implemented. Keep this dependency in mind as you plan your work.
+The test suite — both the public tests and the private grading tests — builds test chains by constructing a `Transaction` and calling `.authorize_tx(authkeys)` on it. If `Transaction` is not yet implemented, the `Validator` and `Wallet` tests will not run correctly regardless of how well those components are otherwise implemented. Keep this dependency in mind as you plan your work.
 
 ---
 
@@ -240,33 +245,19 @@ The grading suite includes adversarial tests. This section describes the adversa
 
 ### 3.1 Chain Adversary
 
-This adversary interacts with the miner and the transaction system. Their goal is to manipulate the chain to their advantage.
+The chain adversary interacts directly with the validator and the transaction layer. They are capable of submitting any number of transactions to the validator, and can intercept, modify, and reorder transactions or other chain-facing data as it passes through the system. This adversary is motivated by personal gain: they will use these capabilities in whatever way financially benefits or otherwise advantages them.
 
-**Value creation.** The adversary may try to create coins out of nothing — for example, by submitting a transaction whose outputs sum to more than its inputs, or by crafting inputs that reference nonexistent UTXOs.
-
-**Double spending.** The adversary may try to spend the same coin more than once — either within a single transaction or across separate transactions — before the first spend is recorded.
-
-**Unauthorized spending.** The adversary may try to spend coins they do not own. This includes submitting transactions that appear to be authorized but were not actually produced by the legitimate key holder.
-
-**Transaction tampering.** The adversary may intercept a legitimately authorized transaction and attempt to alter its contents — changing the recipients, amounts, or inputs — before it reaches the miner, hoping the authorization check still passes.
-
-**Replay and substitution.** The adversary may attempt to take an authorization produced for one transaction and reuse it for a different transaction.
-
-**Denial of service via expensive validation.** The adversary may submit transactions that, if your implementation is naively designed, force the miner to perform unnecessarily expensive work — for example, by exploiting inefficient UTXO lookups. Think carefully about the data structures you choose and their worst-case behavior.
+When designing your transaction authorization and validation logic, consider what an adversary with these capabilities could accomplish — and ensure that your implementation denies them that advantage.
 
 ---
 
 ### 3.2 Wallet Adversary
 
-This adversary's goal is to compromise wallet contents or otherwise exploit weak wallet design.
+The wallet adversary's target is the wallet's saved state. They can obtain and read a saved wallet file from disk or storage, but they have no access to the wallet's in-memory state — they cannot observe the wallet during an active session. Whatever they are able to extract from the saved file, they will use for personal gain.
 
-**Offline key extraction.** The adversary may obtain a copy of a saved wallet file. If the file is not properly encrypted, they can recover the private key and spend the wallet owner's coins.
+**Capability boundary.** The wallet adversary operates entirely outside the running system. They cannot submit transactions, interact with the validator, or observe in-memory key material — their only foothold is the wallet file at rest.
 
-**Passphrase bypass.** The adversary may try to use the wallet file with an incorrect passphrase. Your encryption scheme must make it infeasible to decrypt the file without knowing the correct passphrase, and must detect and reject decryption attempts with a wrong passphrase rather than silently producing garbage.
-
-**Weak randomness and key reuse.** The adversary may look for patterns in how wallet files are generated — for example, if the same encryption parameters are reused across saves, ciphertext analysis may leak information. Each save must be independently randomized.
-
-**What the wallet adversary cannot do.** The wallet's job is to scan the blockchain, classify coins, and construct transactions — it does not participate in block validation. The wallet may assume that the chain it is given is internally valid (all transactions are properly authorized, hashes are correct, etc.). Checking chain validity is the miner's responsibility.
+When designing your wallet storage scheme, consider what an adversary who possesses a copy of the wallet file could do with it, and ensure that your design denies them meaningful advantage.
 
 ---
 
@@ -276,89 +267,104 @@ This section describes what you are responsible for implementing in each file. I
 
 ---
 
-### 4.1 `transaction.py` — `Transaction`
+### 4.1 `address.py` — Address and Authorization Key Types
 
-The `Transaction` class wraps a `TransactionContents` with whatever authorization data your scheme requires. It has two methods to implement.
+`address.py` is a short stub file where you bind the abstract `address` and `authkey` types to concrete key classes from `crypto_utils.py`, and implement one function.
 
-The `Transaction.__init__` stores the `TransactionContents` in `self.transaction`. You may add any additional attributes your authorization scheme needs.
+`address` is the public identity of a wallet: it appears as `TxOutput.recipient`, in `Validator` blocklists, and wherever a coin's owner is identified on-chain. `authkey` is the corresponding secret credential: it is passed to `authorize_tx` and kept private by the wallet. **Your `transaction.py` must be consistent with the types you assign here.**
 
----
-
-#### `Transaction.authorize_tx(transaction, secret_keys)` *(class method)*
+You must assign both types and implement:
 
 ```python
-@classmethod
-def authorize_tx(cls, transaction: TransactionContents, secret_keys: list[SecretKey]) -> Transaction:
+def generate_addr_and_key() -> tuple[address, authkey]:
 ```
 
-Given a `TransactionContents` and a list of secret keys (one per input, in input order), produce a `Transaction` that is authorized by those keys. Returns the resulting `Transaction`.
-
-You decide what authorization data to compute, how to compute it, and how to store it in the returned object.
+This function must return a freshly generated `(address, authkey)` pair. `Wallet.create()` is pre-implemented in `wallet.py` and calls this function — so your type assignments here propagate automatically without any changes to `wallet.py`.
 
 ---
 
-#### `Transaction.check_authorization(input_owners)` → `bool`
+### 4.2 `transaction.py` — `Transaction`
+
+`transaction.py` defines the `Transaction` class. The data model fields (`txinputs`, `txoutputs`) and the serialization methods (`to_dict`, `from_dict`) are pre-implemented in the stub — do not modify them. Your task is to implement the two authorization methods below.
+
+---
+
+#### `Transaction.authorize_tx(authkeys)`
 
 ```python
-def check_authorization(self, input_owners: list[PublicKey]) -> bool:
+def authorize_tx(self, authkeys: list[authkey]) -> None:
 ```
 
-Given a list of public keys (one per input, in input order), return `True` if `self`'s authorization data is valid for those owners and for `self.transaction`. Return `False` for any failure — mismatched counts, invalid data, wrong keys — and **never raise an exception**.
+Given a list of authorization keys (one `authkey` per input, in input order), compute whatever authorization data your scheme requires and attach it to `self` in-place. After this call, `check_authorization` must return `True` when passed the matching list of addresses.
 
-The miner calls this method as a black box. It passes the public keys of the UTXO owners and trusts the result. Whether the authorization check provides genuine security is entirely determined by your design.
+Callers first construct a `Transaction(txinputs=..., txoutputs=...)`, then call `.authorize_tx(authkeys)` on it before submitting to the validator.
 
-`crypto_utils.py` provides `sign(secret_key_hex, message_bytes)` and `verify(public_key_hex, message_bytes, signature_hex)`. Both take `message_bytes: bytes`. `chain_utils.py` provides utilities for computing canonical hashes of transactions and blocks. Read the docstrings in both files carefully. Note that `compute_txid()` returns a hex string, not raw bytes — if you use it as signing input you will need to encode it first (e.g. `.encode("utf-8")` or `bytes.fromhex(...)`); either is fine as long as `authorize_tx` and `check_authorization` use the same encoding.
+You decide what authorization data to compute, how to compute it, and how to store it as attributes on `self`. The data must not appear in `to_dict()` output.
 
 ---
 
-### 4.2 `miner.py` — `Miner`
-
-The `Miner` class maintains the blockchain and the UTXO set. It validates and appends transactions.
+#### `Transaction.check_authorization(input_addresses)` → `bool`
 
 ```python
-class Miner:
+def check_authorization(self, input_addresses: list[address]) -> bool:
+```
+
+Given a list of addresses (one per input, in input order), return `True` if `self`'s authorization data is valid for those owners and for `self`'s inputs and outputs. Return `False` for any failure — mismatched counts, invalid data, wrong keys — and **never raise an exception**.
+
+The validator calls this method as a black box. It passes the `address` of each UTXO owner in input order and trusts the result. Whether the authorization check provides genuine security is entirely determined by your design.
+
+`crypto_utils.py` provides several cryptographic scheme classes with signing and MAC functionality, each exposing keygen, sign-or-tag, and verify. Read the docstrings there to understand what is available.
+
+---
+
+### 4.3 `validator.py` — `Validator`
+
+The `Validator` class maintains the blockchain and the UTXO set. It validates and appends transactions.
+
+```python
+class Validator:
     chain: Blockchain   # Blocks from genesis (index 0) to tip
 ```
 
 ---
 
-#### `Miner.__init__(genesis_block)`
+#### `Validator.__init__(genesis_block)`
 
 ```python
 def __init__(self, genesis_block: Block) -> None:
 ```
 
-Initialize the miner from a genesis block. After construction, `self.chain` must be a `Blockchain` containing exactly the genesis block, and the genesis transaction's outputs must be immediately available as spendable UTXOs.
+Initialize the validator from a genesis block. After construction, `self.chain` must be a `Blockchain` containing exactly the genesis block, and the genesis transaction's outputs must be immediately available as spendable UTXOs.
 
-You must choose a data structure to track unspent outputs. **Include a short comment in your code** explaining what you chose and why it is appropriate for the operations the miner needs to perform. Consider both the lookup and update paths, and think carefully about worst-case performance — the grading suite includes efficiency tests.
+You must choose a data structure to track unspent outputs. **Include a short comment in your code** explaining what you chose and why it is appropriate for the operations the validator needs to perform. Consider both the lookup and update paths, and think carefully about worst-case performance — the grading suite includes efficiency tests.
 
 ---
 
-#### `Miner.validate_transaction(signed_tx, blocklist)`
+#### `Validator.validate_transaction(signed_tx, blocklist)`
 
 ```python
-def validate_transaction(self, signed_tx: Transaction, blocklist: set[PublicKey]) -> None:
+def validate_transaction(self, signed_tx: Transaction, blocklist: set[address]) -> None:
 ```
 
 Validate a `Transaction` against the current UTXO state. Raise `ValueError` (with a descriptive message) if any validation rule is violated; return `None` implicitly if the transaction is valid.
 
-The miner enforces the following rules on every submitted transaction:
+The validator enforces the following rules on every submitted transaction:
 
 1. **No duplicate inputs** — the same output cannot be referenced more than once within a single transaction.
 2. **All inputs exist** — every referenced `(prev_txid, prev_out_idx)` pair must be a currently unspent output.
 3. **Value conservation** — the sum of output values must equal the sum of input values.
 4. **AML compliance** — no output may pay to an address in `blocklist`.
-5. **Transaction authorization** — the transaction must be authorized by the rightful owners of all inputs, verified by calling `signed_tx.check_authorization(input_owners)` where `input_owners` is the list of public keys of the UTXO owners in input order.
+5. **Transaction authorization** — the transaction must be authorized by the rightful owners of all inputs, verified by calling `signed_tx.check_authorization(input_owners)` where `input_owners` is the list of addresses of the UTXO owners in input order.
 
 ---
 
-#### `Miner.append_block(signed_tx, blocklist=None)`
+#### `Validator.append_block(signed_tx, blocklist=None)`
 
 ```python
-def append_block(self, signed_tx: Transaction, blocklist: set[PublicKey] | None = None) -> None:
+def append_block(self, signed_tx: Transaction, blocklist: set[address] | None = None) -> None:
 ```
 
-Validate the signed transaction, then append it to `self.chain` as a new block. The new block's `prev_hash` must equal `compute_block_hash(self.chain[-1])`. Only the `TransactionContents` is stored in the block — authorization data is not persisted to the chain.
+Validate the signed transaction, then append it to `self.chain` as a new block. The new block's `prev_hash` must equal `compute_block_hash(self.chain[-1])`. The full `signed_tx` (including any in-memory authorization data) is stored in the block so that `check_authorization` can still be called on blocks retrieved from the chain.
 
 If `blocklist` is `None`, treat it as an empty set — no AML check is performed.
 
@@ -366,11 +372,11 @@ If validation fails, raise `ValueError` and leave the chain and UTXO state entir
 
 ---
 
-### 4.3 `wallet.py` — `Wallet`
+### 4.4 `wallet.py` — `Wallet`
 
-The `Wallet` class stores a secp256k1 keypair, scans the blockchain, and interacts with the miner on the user's behalf.
+The `Wallet` class stores key material (an `address` and `authkey`), scans the blockchain, and interacts with the validator on the user's behalf.
 
-The following methods are **already implemented** in the stub and must not be modified: `__init__`, `get_secret_key`, `get_public_key`. Your task is to implement the methods below.
+The `__init__(self, auth_key, addr)` constructor stores the wallet's key material. The stub also pre-implements `get_authkey()`, `get_address()`, and `create()` — do not modify those. Your task is to implement the remaining methods below.
 
 **Wallet assumptions.** Your wallet may assume that any `Blockchain` it receives is internally valid — every block links correctly to its predecessor, every transaction is properly authorized, and UTXO references are consistent. You do not need to validate the chain.
 
@@ -382,14 +388,16 @@ The following methods are **already implemented** in the stub and must not be mo
 
 ---
 
-#### `Wallet.create()` *(class method)*
+#### `Wallet.create()` *(class method — pre-implemented)*
 
 ```python
 @classmethod
 def create(cls) -> Wallet:
+    addr, key = generate_addr_and_key()
+    return cls(key, addr)
 ```
 
-Generate a fresh secp256k1 keypair and return a new `Wallet` instance. Use `keygen()` from `crypto_utils`.
+This method is already implemented in the stub. It delegates key generation to `generate_addr_and_key()` from `address.py`, so your type assignments there propagate here automatically. **Do not modify this method.**
 
 ---
 
@@ -399,22 +407,35 @@ Generate a fresh secp256k1 keypair and return a new `Wallet` instance. Use `keyg
 def save(self, passphrase: str) -> dict:
 ```
 
-Encrypt the wallet's key material with the given passphrase and return a wallet-file dict. The encrypted data must contain enough information to fully reconstruct the wallet in a new session. A natural choice is to encrypt a JSON object containing at least the secret key; the public key can be re-derived from the secret key using `derive_public_key()` from `crypto_utils`, or you may store it explicitly. Whatever format you choose, `load()` must be able to reconstruct the keypair from it.
+Encrypt the wallet's key material with the given passphrase and return a wallet-file dict. The encrypted data must contain enough information to fully reconstruct the wallet's address and authorization key in a new session.
 
-The returned dict must match this format exactly:
+`crypto_utils.py` provides encryption scheme classes — read the docstrings there to understand what is available. The returned dict must include a `"version"` field and a `"ciphertext"` field. Two formats are accepted:
+
+**Version 1 — symmetric encryption:**
 
 ```json
 {
     "version":    1,
     "kdf":        "scrypt",
     "kdf_params": {"n": 16384, "r": 8, "p": 1},
-    "salt":       "<16-byte random value, hex-encoded>",
+    "salt":       "<16-byte salt, hex-encoded>",
     "nonce":      "<12-byte nonce, hex-encoded>",
     "ciphertext": "<AES-GCM ciphertext with 16-byte tag appended, hex-encoded>"
 }
 ```
 
-Use `kdf()` from `crypto_utils` to derive a 32-byte key from the passphrase and salt. Use `aes_encrypt()` to encrypt. Each call to `save()` must use a freshly generated random salt so that two saves of the same wallet produce different ciphertexts.
+**Version 2 — public-key encryption:**
+
+```json
+{
+    "version":    2,
+    "ciphertext": "<hex-encoded ciphertext>"
+}
+```
+
+Each call to `save()` must produce a ciphertext that differs from prior calls, even when the passphrase is the same.
+
+> **Connecting the format to `SymEncScheme` (Version 1):** `SymEncScheme.keygen(passphrase)` returns a `SymKey` whose `.salt_hex` property gives the 16-byte salt for the `"salt"` field. `SymEncScheme.enc(key, plaintext)` returns a `SymCiphertext` whose `.nonce_hex` property gives the 12-byte nonce for the `"nonce"` field and whose `.ciphertext_hex` property gives the ciphertext-with-tag for the `"ciphertext"` field. The scrypt cost parameters are exported from `crypto_utils` as `SCRYPT_N`, `SCRYPT_R`, and `SCRYPT_P` — use these to populate `"kdf_params"` rather than hardcoding the values.
 
 ---
 
@@ -425,7 +446,7 @@ Use `kdf()` from `crypto_utils` to derive a 32-byte key from the passphrase and 
 def load(cls, wallet_file: dict, passphrase: str) -> Wallet:
 ```
 
-Decrypt a wallet-file dict and return the reconstructed `Wallet`. Raise `ValueError` if the passphrase is incorrect or the file is malformed.
+Decrypt a wallet-file dict and return the reconstructed `Wallet`. Raise `ValueError` if the passphrase is incorrect or the file is malformed. Your implementation must handle whichever version number your `save()` produces.
 
 ---
 
@@ -438,19 +459,19 @@ def scan_for_coins(self, chain: Blockchain) -> list[dict]:
 Scan the blockchain and return the list of UTXOs currently owned by this wallet. `chain` is a `Blockchain` with genesis at index 0. Each returned UTXO dict must contain at least:
 
 ```python
-{"txid": str, "out_idx": int, "value": int, "recipient": str}
+{"txid": str, "out_idx": int, "value": int, "recipient": address}
 ```
 
-An output is owned by this wallet if `output.recipient == self.get_public_key()`. An output is unspent if no later transaction in the chain claims it as an input.
+An output is owned by this wallet if `output.recipient == self.get_address()`. An output is unspent if no later transaction in the chain claims it as an input via `txinputs`.
 
-**Repeated calls.** `scan_for_coins` may be called more than once as the chain grows. Each call must return the complete current UTXO set — not just the newly discovered outputs. If the provided chain is empty, return an empty list. On the first non-empty call, scan from genesis. On subsequent calls, if the provided chain is not an extension of the previously processed chain, raise `ValueError`. Be sure to consider your designs efficiency behavior when repeatedly called on a growing chain.
+**Repeated calls.** `scan_for_coins` may be called more than once as the chain grows. Each call must return the complete current UTXO set — not just the newly discovered outputs. If the provided chain is empty, return an empty list. On the first non-empty call, scan from genesis. On subsequent calls, if the provided chain is not an extension of the previously processed chain, raise `ValueError`. Consider your design's efficiency when this method is called repeatedly on a growing chain.
 
 ---
 
 #### `Wallet.classify_coins_by_taint(chain, blocklist)` → `dict`
 
 ```python
-def classify_coins_by_taint(self, chain: Blockchain, blocklist: set[PublicKey]) -> dict:
+def classify_coins_by_taint(self, chain: Blockchain, blocklist: set[address]) -> dict:
 ```
 
 Classify each UTXO owned by this wallet as tainted or untainted given the blocklist. Return:
@@ -459,7 +480,7 @@ Classify each UTXO owned by this wallet as tainted or untainted given the blockl
 {"tainted": [<utxo>, ...], "untainted": [<utxo>, ...]}
 ```
 
-A UTXO is **tainted** if any output anywhere in its ancestry — found by recursively following inputs back through the chain to genesis — was ever paid to an address in `blocklist`.
+A UTXO is **tainted** if any output anywhere in its ancestry — tracing transaction inputs back to genesis — was ever paid to a blocklisted address. This is the same definition given in §1 (Anti-Money Laundering).
 
 Efficiency matters here. The grading suite tests that repeated calls with the same or changing blocklist avoid redundant traversal work. Think carefully about what taint state you can carry forward between calls.
 
@@ -468,7 +489,7 @@ Efficiency matters here. The grading suite tests that repeated calls with the sa
 #### `Wallet.create_transaction(recipients, values)` → `Transaction`
 
 ```python
-def create_transaction(self, recipients: list[PublicKey], values: list[int]) -> Transaction:
+def create_transaction(self, recipients: list[address], values: list[int]) -> Transaction:
 ```
 
 Construct and authorize a transaction that pays each recipient the corresponding value, funded from this wallet's currently known UTXOs.
@@ -484,7 +505,7 @@ Construct and authorize a transaction that pays each recipient the corresponding
 `tests/test_micro.py` is the student-facing test suite. It covers the major correctness behaviors of all three components:
 
 - **Transaction:** authorization round-trips, rejection of wrong keys, rejection of mismatched input counts.
-- **Miner:** chain initialization, UTXO availability, validation rules, block appending, spent-output removal, atomicity on failure.
+- **Validator:** chain initialization, UTXO availability, validation rules, block appending, spent-output removal, atomicity on failure.
 - **Wallet:** key generation, save/load round-trips, encrypted format requirements, coin detection, spent-output removal, repeated-call correctness on chain extensions, non-extension rejection, taint classification, transaction construction.
 
 Run the tests with:
@@ -507,16 +528,36 @@ Beyond `test_micro.py`, the Gradescope autograder runs a larger private test sui
 
 ## 6. Deliverables and Dates
 
-### Deliverable 1 — Design Document (due April 17)
+### Deliverable 1 — Design Document (due April 15)
 
-Submit a short design document (1–2 pages) covering:
+Submit a design document, **typeset in LaTeX**, via Gradescope by **April 15**. Your document must address each of the following prompts.
 
-- **Authorization scheme:** What data does an authorization cover, how is it produced, and how is it verified? Why does your scheme resist the relevant attacks described in the threat model?
-- **Miner UTXO data structure:** Your chosen data structure for tracking unspent outputs, and why it is appropriate. Discuss efficiency and worst-case behavior.
-- **Wallet state management:** How your wallet stores and updates the set of owned UTXOs between `scan_for_coins` calls, and your strategy for making `classify_coins_by_taint` efficient across repeated calls with a changing blocklist.
+#### Adversarial Threat Model
+
+Identify at least two plausible attacks that the chain adversary might attempt in pursuit of personal gain, and at least two plausible attacks that the wallet adversary might attempt in pursuit of personal gain. Ground your analysis in the threat model described in §3: reason from what each adversary is capable of doing and explain how those capabilities could be exploited to their benefit.
+
+#### Addresses
+
+Explain how you represent addresses and authorization keys in your implementation. What concrete types did you choose, and why are they appropriate for the roles these values play in the system?
+
+#### Transaction
+
+Explain how transaction authorization works in your design. What data does your authorization cover, how is it produced, and how is it verified? What security guarantees is your scheme intended to provide?
+
+#### Validator
+
+Explain your validation strategy for incoming transactions. How does your design address the threat posed by the chain adversary described in §3? Be specific about which adversarial capabilities your validation logic is designed to counter.
+
+#### Wallet
+
+Address the following aspects of your wallet design:
+
+1. **Wallet storage.** Explain how wallet state is saved and loaded. How does your storage design protect against the wallet adversary described in §3?
+2. **Scan-for-coins algorithm.** Describe your algorithm for scanning the blockchain to identify coins owned by this wallet. Analyze its efficiency, including the behavior of repeated calls on a growing chain.
+3. **Taint-identification algorithm.** Describe your algorithm for classifying coins by taint. Analyze its efficiency, including how your implementation handles repeated calls with a changing blocklist.
 
 We will provide feedback on the design document before the implementation deadline.
 
-### Deliverable 2 — Implementation (due May 1)
+### Deliverable 2 — Implementation (due April 27)
 
-Submit your completed `transaction.py`, `miner.py`, and `wallet.py` via Gradescope. An autograder will run the full test suite and report your score. You may resubmit as many times as you like before the deadline — use Gradescope to check your progress incrementally.
+Submit your completed `address.py`, `transaction.py`, `validator.py`, and `wallet.py` via Gradescope. An autograder will run the full test suite and report your score. You may resubmit as many times as you like before the deadline — use Gradescope to check your progress incrementally.

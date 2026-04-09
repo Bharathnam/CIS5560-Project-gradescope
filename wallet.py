@@ -3,41 +3,44 @@ from __future__ import annotations
 import json
 import os
 
-from crypto_utils import keygen, sign, verify, kdf, aes_encrypt, aes_decrypt
-from chain_utils import parse_transaction, compute_txid, compute_block_hash
-from models import Blockchain, SecretKey, PublicKey
+from crypto_utils import (
+    SymEncScheme, SymKey, SymCiphertext,
+    PubEncScheme, PubEncPublicKey, PubEncPrivateKey, PubEncCiphertext,
+)
+from chain_utils import compute_txid, compute_block_hash
+from models import Blockchain
+from address import address, authkey, generate_addr_and_key
 from transaction import Transaction
 
 
 class Wallet:
     """
-    An in-memory wallet that manages a secp256k1 keypair and interacts
-    with the blockchain.
+    An in-memory wallet that manages a keypair and interacts with the blockchain.
 
     Attributes:
-        secret_key (SecretKey): Hex-encoded 32-byte private key (64 characters).
-        public_key (PublicKey): Hex-encoded 33-byte compressed public key (66 characters).
+        auth_key (authkey): The secret key used to authorize transactions.
+        addr     (address): The address identifying this wallet on-chain.
 
     You may add any additional internal state that your design requires.
     """
 
     def __init__(
         self,
-        secret_key: SecretKey,
-        public_key: PublicKey,
+        auth_key: authkey,
+        addr: address,
     ) -> None:
-        self.secret_key = secret_key
-        self.public_key = public_key
+        self.auth_key = auth_key
+        self.addr = addr
 
     # -----------------------------------------------------------------------
     # Pre-implemented accessors — do not modify
     # -----------------------------------------------------------------------
 
-    def get_secret_key(self) -> SecretKey:
-        return self.secret_key
+    def get_authkey(self) -> authkey:
+        return self.auth_key
 
-    def get_public_key(self) -> PublicKey:
-        return self.public_key
+    def get_address(self) -> address:
+        return self.addr
 
     # -----------------------------------------------------------------------
     # Methods to implement
@@ -45,8 +48,9 @@ class Wallet:
 
     @classmethod
     def create(cls) -> "Wallet":
-        """Generate a fresh secp256k1 keypair and return a new Wallet."""
-        raise NotImplementedError
+        """Generate a fresh keypair and return a new Wallet."""
+        addr, key = generate_addr_and_key()
+        return cls(key, addr)
 
     @classmethod
     def load(cls, wallet_file: dict, passphrase: str) -> "Wallet":
@@ -62,7 +66,27 @@ class Wallet:
         file dict. The ciphertext must contain enough information to fully
         recover the wallet's keypair in a new session.
 
-        Required fields: version, kdf, kdf_params, salt, nonce, ciphertext.
+        The returned dict must include a "version" field and a "ciphertext"
+        field. Two formats are accepted:
+
+          Version 1 — symmetric encryption:
+            {
+                "version":    1,
+                "kdf":        "scrypt",
+                "kdf_params": {"n": 16384, "r": 8, "p": 1},
+                "salt":       "<16-byte salt, hex-encoded>",
+                "nonce":      "<12-byte nonce, hex-encoded>",
+                "ciphertext": "<AES-GCM ciphertext with 16-byte tag appended, hex-encoded>",
+            }
+
+          Version 2 — public-key encryption:
+            {
+                "version":    2,
+                "ciphertext": "<hex-encoded ciphertext>",
+            }
+
+        Each call to save() must produce a ciphertext that differs from prior
+        calls even when the passphrase is the same.
         """
         raise NotImplementedError
 
@@ -73,7 +97,7 @@ class Wallet:
         Each returned UTXO dict must contain at least:
             txid, out_idx, value, recipient
 
-        An output is owned by this wallet if output.recipient == self.get_public_key().
+        An output is owned by this wallet if output.recipient == self.get_address().
         An output is unspent if no later transaction in the chain claims it as an input.
 
         If the provided chain is empty, return an empty list.
@@ -88,13 +112,15 @@ class Wallet:
         Think carefully about how to handle repeated calls on chain extensions
         efficiently — naively rescanning the entire chain each time will not
         meet the efficiency requirements of the grading suite.
+
+        Non-extension detection must be efficient.
         """
         raise NotImplementedError
 
     def classify_coins_by_taint(
         self,
         chain: Blockchain,
-        blocklist: set[PublicKey],
+        blocklist: set[address],
     ) -> dict:
         """
         Classify owned UTXOs as tainted or untainted given a blocklist.
@@ -116,7 +142,7 @@ class Wallet:
 
     def create_transaction(
         self,
-        recipients: list[PublicKey],
+        recipients: list[address],
         values: list[int],
     ) -> Transaction:
         """
@@ -130,9 +156,9 @@ class Wallet:
           2. Select enough of this wallet's UTXOs to cover the total.
           3. If the selected inputs exceed the total, add a change output
              back to this wallet for the difference.
-          4. Construct a TransactionContents with the chosen inputs and all
-             outputs (recipients + change if needed).
-          5. Authorize the transaction using this wallet's secret key.
+          4. Construct a Transaction with the chosen inputs and all outputs
+             (recipients + change if needed).
+          5. Authorize the transaction using this wallet's authkey.
           6. Return the fully authorized Transaction.
 
         Raises ValueError if the wallet's available balance is insufficient

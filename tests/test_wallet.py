@@ -8,13 +8,15 @@ import time
 
 import pytest
 
-from crypto_utils import keygen
+from crypto_utils import SignScheme
 from chain_utils import compute_txid, compute_block_hash
 
 from wallet import Wallet
 from transaction import Transaction
-from miner import Miner
-from models import Block, Blockchain, TransactionContents
+from validator import Validator
+from models import Block, Blockchain
+
+from tests.conftest import _make_genesis_block
 
 
 # ===========================================================================
@@ -28,41 +30,56 @@ class TestWalletCreate:
 
     def test_required_fields_present(self):
         wf = Wallet.create().save("pass")
-        for field in ("version", "kdf", "kdf_params", "salt", "nonce", "ciphertext"):
-            assert field in wf, f"Missing field: {field}"
+        assert "version" in wf, "Missing field: version"
+        assert "ciphertext" in wf, "Missing field: ciphertext"
+        if wf["version"] == 1:
+            for field in ("kdf", "kdf_params", "salt", "nonce"):
+                assert field in wf, f"Missing v1 field: {field}"
+        else:
+            assert wf["version"] == 2, f"Unknown wallet version: {wf['version']}"
 
-    def test_version_is_1(self):
-        assert Wallet.create().save("x")["version"] == 1
+    def test_valid_version(self):
+        assert Wallet.create().save("x")["version"] in (1, 2)
 
-    def test_kdf_is_scrypt(self):
-        assert Wallet.create().save("x")["kdf"] == "scrypt"
+    def test_kdf_is_scrypt_for_v1(self):
+        wf = Wallet.create().save("x")
+        if wf["version"] == 1:
+            assert wf["kdf"] == "scrypt"
 
-    def test_kdf_params_correct(self):
-        params = Wallet.create().save("x")["kdf_params"]
-        assert params == {"n": 16384, "r": 8, "p": 1}
+    def test_kdf_params_correct_for_v1(self):
+        wf = Wallet.create().save("x")
+        if wf["version"] == 1:
+            assert wf["kdf_params"] == {"n": 16384, "r": 8, "p": 1}
 
-    def test_salt_is_hex_string(self):
-        salt = Wallet.create().save("x")["salt"]
-        assert isinstance(salt, str)
-        bytes.fromhex(salt)  # raises if not valid hex
+    def test_salt_is_hex_string_for_v1(self):
+        wf = Wallet.create().save("x")
+        if wf["version"] == 1:
+            salt = wf["salt"]
+            assert isinstance(salt, str)
+            bytes.fromhex(salt)  # raises if not valid hex
 
-    def test_salt_is_16_bytes(self):
-        salt = Wallet.create().save("x")["salt"]
-        assert len(bytes.fromhex(salt)) == 16
+    def test_salt_is_16_bytes_for_v1(self):
+        wf = Wallet.create().save("x")
+        if wf["version"] == 1:
+            assert len(bytes.fromhex(wf["salt"])) == 16
 
-    def test_nonce_is_12_bytes(self):
-        nonce = Wallet.create().save("x")["nonce"]
-        assert len(bytes.fromhex(nonce)) == 12
+    def test_nonce_is_12_bytes_for_v1(self):
+        wf = Wallet.create().save("x")
+        if wf["version"] == 1:
+            assert len(bytes.fromhex(wf["nonce"])) == 12
 
-    def test_two_wallets_have_different_salts(self):
+    def test_two_saves_have_independent_randomness(self):
         wf1 = Wallet.create().save("same_pass")
         wf2 = Wallet.create().save("same_pass")
-        assert wf1["salt"] != wf2["salt"]
+        if wf1["version"] == 1:
+            assert wf1["salt"] != wf2["salt"]
+        else:
+            assert wf1["ciphertext"] != wf2["ciphertext"]
 
     def test_two_wallets_have_different_keys(self):
         w1 = Wallet.create()
         w2 = Wallet.create()
-        assert w1.get_public_key() != w2.get_public_key()
+        assert w1.get_address() != w2.get_address()
 
 
 # ===========================================================================
@@ -74,26 +91,26 @@ class TestWalletLoad:
         wf = Wallet.create().save("correct")
         w = Wallet.load(wf, "correct")
         assert isinstance(w, Wallet)
-        assert isinstance(w.get_secret_key(), str)
-        assert isinstance(w.get_public_key(), str)
+        assert isinstance(w.get_authkey(), str)
+        assert isinstance(w.get_address(), str)
 
     def test_secret_key_hex_format(self):
         wf = Wallet.create().save("p")
         w = Wallet.load(wf, "p")
-        sk_bytes = bytes.fromhex(w.get_secret_key())
+        sk_bytes = bytes.fromhex(w.get_authkey())
         assert len(sk_bytes) == 32
 
     def test_public_key_hex_format(self):
         wf = Wallet.create().save("p")
         w = Wallet.load(wf, "p")
-        pk_bytes = bytes.fromhex(w.get_public_key())
+        pk_bytes = bytes.fromhex(w.get_address())
         assert len(pk_bytes) == 33
 
     def test_public_key_compressed_prefix(self):
         """Compressed secp256k1 public keys start with 02 or 03."""
         wf = Wallet.create().save("p")
         w = Wallet.load(wf, "p")
-        prefix = w.get_public_key()[:2]
+        prefix = w.get_address()[:2]
         assert prefix in ("02", "03")
 
     def test_wrong_passphrase_raises(self):
@@ -106,18 +123,18 @@ class TestWalletLoad:
         wf = w0.save("roundtrip")
         w1 = Wallet.load(wf, "roundtrip")
         w2 = Wallet.load(wf, "roundtrip")
-        assert w1.get_secret_key() == w2.get_secret_key()
-        assert w1.get_public_key() == w2.get_public_key()
+        assert w1.get_authkey() == w2.get_authkey()
+        assert w1.get_address() == w2.get_address()
 
     def test_empty_passphrase_works(self):
         wf = Wallet.create().save("")
         w = Wallet.load(wf, "")
-        assert isinstance(w.get_public_key(), str)
+        assert isinstance(w.get_address(), str)
 
     def test_unicode_passphrase_works(self):
         wf = Wallet.create().save("🔑passphrase")
         w = Wallet.load(wf, "🔑passphrase")
-        assert isinstance(w.get_public_key(), str)
+        assert isinstance(w.get_address(), str)
 
 
 # ===========================================================================
@@ -129,14 +146,17 @@ class TestWalletSave:
         original = Wallet.create()
         saved_wf = original.save("newpass")
         recovered = Wallet.load(saved_wf, "newpass")
-        assert recovered.get_secret_key() == original.get_secret_key()
-        assert recovered.get_public_key() == original.get_public_key()
+        assert recovered.get_authkey() == original.get_authkey()
+        assert recovered.get_address() == original.get_address()
 
-    def test_save_produces_fresh_salt(self):
+    def test_save_produces_fresh_randomness(self):
         w = Wallet.create()
         wf1 = w.save("p")
         wf2 = w.save("p")
-        assert wf1["salt"] != wf2["salt"]
+        if wf1["version"] == 1:
+            assert wf1["salt"] != wf2["salt"]
+        else:
+            assert wf1["ciphertext"] != wf2["ciphertext"]
 
     def test_save_wrong_passphrase_cant_open(self):
         w = Wallet.create()
@@ -157,7 +177,7 @@ class TestWalletScanForCoins:
         assert isinstance(result, list)
 
     def test_scan_finds_no_coins_for_wrong_key(self, simple_chain):
-        sk, pk = keygen()
+        pk, sk = SignScheme.keygen()
         wallet = Wallet(sk, pk)
         result = wallet.scan_for_coins(simple_chain)
         assert result == []
@@ -305,7 +325,7 @@ class TestWalletClassifyByTaint:
         assert result["tainted"] == []
 
     def test_empty_owned_utxos(self, aml_chain, blocklist_set):
-        sk, pk = keygen()
+        pk, sk = SignScheme.keygen()
         wallet = Wallet(sk, pk)
         wallet.scan_for_coins(aml_chain)
         result = wallet.classify_coins_by_taint(aml_chain, blocklist_set)
@@ -384,9 +404,10 @@ class TestWalletIncrementalScan:
         wallet.scan_for_coins(simple_chain)
 
         # Build a completely different chain that shares no blocks.
-        other_genesis = Block(
-            prev_hash=None,
-            transaction=TransactionContents.from_dict({"inputs": [], "outputs": []}),
+        # Genesis uses a unique timestamp-derived prev_hash so its hash
+        # differs from every block in simple_chain.
+        other_genesis = _make_genesis_block(
+            Transaction.from_dict({"txinputs": [], "txoutputs": []}),
         )
         other_chain = Blockchain([other_genesis])
 
@@ -433,6 +454,217 @@ class TestWalletIncrementalScan:
         assert t_full > t_incremental * 10, (
             f"Full scan ({t_full:.4f}s) was not >10× slower than incremental "
             f"({t_incremental:.4f}s). Does your implementation avoid rescanning blocks the wallet has already processed?"
+        )
+
+    # -----------------------------------------------------------------------
+    # Adversarial non-extension tests
+    #
+    # These three tests distinguish a correct O(1) head-identity check from
+    # naive approaches such as:
+    #   - comparing transaction contents instead of block hashes
+    #   - searching the chain for a matching last-transaction content
+    #   - performing a full O(N) backward scan on every non-extension call
+    #
+    # All three tests assert that scan_for_coins raises ValueError for a
+    # chain that is not an extension.  They are designed so that specific
+    # wrong implementations would NOT raise ValueError (and thus fail the
+    # test), while a correct O(1) implementation always raises ValueError.
+    # -----------------------------------------------------------------------
+
+    def test_non_extension_same_transactions_different_genesis(self, keys):
+        """
+        LOGICAL TEST — catches content-comparison implementations.
+
+        Build chain1 and chain2 such that:
+          - Both chains have the same transaction contents at every block
+            position (inputs and outputs are byte-for-byte identical).
+          - But chain1 and chain2 have different genesis blocks (different
+            timestamp-derived prev_hash values), so every block hash in chain2
+            differs from the corresponding block hash in chain1.
+
+        A correct O(1) implementation caches the (index, hash) of the last
+        processed block.  When presented with chain2, it checks chain2 at
+        the cached index and detects a hash mismatch → raises ValueError.
+
+        A wrong implementation that compares transaction *contents* instead of
+        block hashes sees identical transactions throughout and does NOT raise
+        ValueError — this test catches that failure mode.
+
+        Chain size N=200 ensures the content-comparison work is non-trivial.
+        """
+        alice_sk, alice_pk = keys["alice"]
+        N = 200
+
+        # Build chain1 with a timestamped genesis and N subsequent blocks.
+        g_tx = Transaction.from_dict({"txinputs": [], "txoutputs": []})
+        genesis1 = _make_genesis_block(g_tx)
+        chain1 = Blockchain([genesis1])
+        for i in range(N):
+            tx = Transaction.from_dict({
+                "txinputs": [],
+                "txoutputs": [{"value": i + 1, "recipient": alice_pk}],
+            })
+            chain1.append(Block(
+                prev_hash=compute_block_hash(chain1[-1]),
+                transaction=tx,
+            ))
+
+        wallet = Wallet(alice_sk, alice_pk)
+        wallet.scan_for_coins(chain1)  # saves (idx=N, hash=hash_of_chain1[-1])
+
+        # Build chain2: DIFFERENT genesis (different timestamp → different hash),
+        # but SAME transaction object at each subsequent block position.
+        # Because the genesis differs, every block hash in chain2 cascades
+        # differently from chain1, even though transaction contents are identical.
+        genesis2 = _make_genesis_block(g_tx)  # different timestamp each call
+        chain2 = Blockchain([genesis2])
+        for i in range(N):
+            # Reuse the exact same Transaction objects from chain1.
+            tx = chain1[i + 1].transaction
+            chain2.append(Block(
+                prev_hash=compute_block_hash(chain2[-1]),
+                transaction=tx,
+            ))
+
+        # chain2 is NOT an extension of chain1 (different genesis → different hashes).
+        # A content-comparison implementation would NOT raise ValueError here
+        # because every transaction is byte-for-byte identical.
+        with pytest.raises(ValueError):
+            wallet.scan_for_coins(chain2)
+
+    def test_non_extension_diverges_at_prior_head_same_last_tx(self, keys):
+        """
+        LOGICAL TEST — catches "find last transaction in new chain" implementations.
+
+        Build chain1 of N blocks.  Build chain2 such that:
+          - chain2 has a different genesis (different prev_hash timestamp).
+          - chain2[N-1] carries the EXACT SAME transaction contents as
+            chain1[N-1] (the block at the previously cached head index).
+          - chain2 has M additional blocks beyond position N-1.
+
+        A correct O(1) implementation checks chain2 at the cached index N-1
+        and finds a hash mismatch (different genesis → different upstream
+        hashes → different block hash even with identical tx) → ValueError.
+
+        A wrong implementation that:
+          1. Saves only the last transaction (not the block hash), and
+          2. Searches chain2 for that saved transaction content
+        would locate chain2[N-1] (same tx!), conclude it found the old head,
+        and attempt to process chain2[N:] as new blocks — no ValueError.
+        This test catches that failure mode.
+
+        Chain size N=100 and M=5 extra blocks.
+        """
+        alice_sk, alice_pk = keys["alice"]
+        N = 100
+        M = 5
+
+        # Build chain1 with N+1 blocks (genesis = block 0, then N tx blocks).
+        g_tx = Transaction.from_dict({"txinputs": [], "txoutputs": []})
+        genesis1 = _make_genesis_block(g_tx)
+        chain1 = Blockchain([genesis1])
+        for i in range(N):
+            tx = Transaction.from_dict({
+                "txinputs": [],
+                "txoutputs": [{"value": i + 1, "recipient": alice_pk}],
+            })
+            chain1.append(Block(
+                prev_hash=compute_block_hash(chain1[-1]),
+                transaction=tx,
+            ))
+
+        wallet = Wallet(alice_sk, alice_pk)
+        wallet.scan_for_coins(chain1)  # saves (idx=N, hash=hash_of_chain1[N])
+
+        # Build chain2: different genesis, same tx contents through position N,
+        # THEN M more blocks.  chain2[N].transaction == chain1[N].transaction.
+        genesis2 = _make_genesis_block(g_tx)
+        chain2 = Blockchain([genesis2])
+        for i in range(N):
+            tx = chain1[i + 1].transaction  # identical transaction contents
+            chain2.append(Block(
+                prev_hash=compute_block_hash(chain2[-1]),
+                transaction=tx,
+            ))
+        # Add M extra blocks so a wrong "extend from matching tx position" impl
+        # would try to process them as new blocks instead of raising ValueError.
+        filler_tx = Transaction.from_dict({"txinputs": [], "txoutputs": []})
+        for _ in range(M):
+            chain2.append(Block(
+                prev_hash=compute_block_hash(chain2[-1]),
+                transaction=filler_tx,
+            ))
+
+        # chain2 is NOT an extension of chain1 (different genesis).
+        # A wrong impl that finds chain2[N].transaction == saved_last_tx and
+        # accepts chain2 as an extension does NOT raise ValueError here.
+        with pytest.raises(ValueError):
+            wallet.scan_for_coins(chain2)
+
+    def test_non_extension_middle_differs_rejects_in_constant_time(self, keys):
+        """
+        TIMING TEST — catches O(N) backward-scan implementations.
+
+        Build chain1 of N blocks (N=500).  Build chain2 of N blocks that is
+        NOT an extension of chain1 (different genesis, so all block hashes
+        differ even if transaction contents look similar).
+
+        A correct O(1) implementation:
+          - Checks chain2 at the single cached index → hash mismatch → ValueError.
+          - Total work: one hash computation + one comparison.
+
+        A wrong O(N) implementation (e.g., backward linear scan):
+          - Searches every block in chain2 from tip to genesis for the cached hash.
+          - Total work: N hash computations.
+
+        We measure the O(1) rejection time and compare it to the time a fresh
+        wallet takes for a full O(N) scan of chain2.  The rejection must be at
+        least 10× faster, proving the implementation avoids a full scan.
+        """
+        alice_sk, alice_pk = keys["alice"]
+        N = 500
+
+        # Build chain1.
+        g_tx = Transaction.from_dict({"txinputs": [], "txoutputs": []})
+        genesis1 = _make_genesis_block(g_tx)
+        chain1 = Blockchain([genesis1])
+        for i in range(N):
+            tx = Transaction.from_dict({
+                "txinputs": [],
+                "txoutputs": [{"value": i + 1, "recipient": alice_pk}],
+            })
+            chain1.append(Block(prev_hash=compute_block_hash(chain1[-1]), transaction=tx))
+
+        wallet = Wallet(alice_sk, alice_pk)
+        wallet.scan_for_coins(chain1)  # saves (idx=N, hash=H)
+
+        # Build chain2: different genesis → different hashes throughout.
+        # Transaction contents are the same as chain1 so the test is harder for
+        # content-comparison impls, but different genesis ensures hash divergence.
+        genesis2 = _make_genesis_block(g_tx)
+        chain2 = Blockchain([genesis2])
+        for i in range(N):
+            tx = chain1[i + 1].transaction  # same transaction contents
+            chain2.append(Block(prev_hash=compute_block_hash(chain2[-1]), transaction=tx))
+
+        # Time the O(1) rejection.
+        t0 = time.perf_counter()
+        with pytest.raises(ValueError):
+            wallet.scan_for_coins(chain2)
+        t_reject = time.perf_counter() - t0
+
+        # Reference baseline: a fresh wallet performs a full O(N) scan of chain2.
+        fresh_wallet = Wallet(alice_sk, alice_pk)
+        t0 = time.perf_counter()
+        fresh_wallet.scan_for_coins(chain2)
+        t_full_scan = time.perf_counter() - t0
+
+        # The O(1) rejection must be at least 10× faster than the O(N) full scan.
+        assert t_full_scan > t_reject * 10, (
+            f"Non-extension rejection ({t_reject:.4f}s) was not 10× faster than "
+            f"a full O(N) scan ({t_full_scan:.4f}s). "
+            "Does your implementation reject non-extensions in O(1) by checking "
+            "only the block at the cached tip index?"
         )
 
 
@@ -487,12 +719,12 @@ class TestWalletTaintEfficiency:
         alice_sk, alice_pk = keys["alice"]
 
         # 500 coinbase blocks, each paying Alice one coin.
-        genesis = Block(prev_hash=None, transaction=TransactionContents.from_dict({"inputs": [], "outputs": []}))
+        genesis = _make_genesis_block(Transaction.from_dict({"txinputs": [], "txoutputs": []}))
         chain = Blockchain([genesis])
         for _ in range(self.N_FILLER):
             chain.append(Block(
                 prev_hash=compute_block_hash(chain[-1]),
-                transaction=TransactionContents.from_dict({"inputs": [], "outputs": [{"value": 1, "recipient": alice_pk}]}),
+                transaction=Transaction.from_dict({"txinputs": [], "txoutputs": [{"value": 1, "recipient": alice_pk}]}),
             ))
 
         # First call: classifies all 500 coins.
@@ -557,12 +789,12 @@ class TestWalletTaintEfficiency:
 
         # 500 coinbase blocks paying Alice. No transaction ever pays Eve,
         # so no coin's ancestry ever passes through Eve.
-        genesis = Block(prev_hash=None, transaction=TransactionContents.from_dict({"inputs": [], "outputs": []}))
+        genesis = _make_genesis_block(Transaction.from_dict({"txinputs": [], "txoutputs": []}))
         chain = Blockchain([genesis])
         for _ in range(self.N_FILLER):
             chain.append(Block(
                 prev_hash=compute_block_hash(chain[-1]),
-                transaction=TransactionContents.from_dict({"inputs": [], "outputs": [{"value": 1, "recipient": alice_pk}]}),
+                transaction=Transaction.from_dict({"txinputs": [], "txoutputs": [{"value": 1, "recipient": alice_pk}]}),
             ))
 
         # First classify: Eve is on the blocklist but irrelevant to Alice's coins.
@@ -628,19 +860,19 @@ class TestWalletTaintEfficiency:
         """
         _, eve_pk = keys["eve"]
         bob_sk, bob_pk = keys["bob"]
-        unrelated_pk = keygen()[1]  # address that does not appear anywhere in the chain
+        unrelated_pk = SignScheme.keygen()[0]  # address that does not appear anywhere in the chain
 
         # Genesis: Eve receives one coin (no inputs → coinbase-style).
-        genesis_tx = TransactionContents.from_dict({"inputs": [], "outputs": [{"value": 1, "recipient": eve_pk}]})
-        genesis = Block(prev_hash=None, transaction=genesis_tx)
+        genesis_tx = Transaction.from_dict({"txinputs": [], "txoutputs": [{"value": 1, "recipient": eve_pk}]})
+        genesis = _make_genesis_block(genesis_tx)
         g_txid = compute_txid(genesis_tx)
 
         # Block 1: Eve forwards her coin to Bob. No signing is needed here because
         # the wallet's taint logic only follows prev_txid/prev_out_idx pointers;
         # it never validates signatures.
-        eve_to_bob_tx = TransactionContents.from_dict({
-            "inputs": [{"prev_txid": g_txid, "prev_out_idx": 0}],
-            "outputs": [{"value": 1, "recipient": bob_pk}],
+        eve_to_bob_tx = Transaction.from_dict({
+            "txinputs": [{"prev_txid": g_txid, "prev_out_idx": 0}],
+            "txoutputs": [{"value": 1, "recipient": bob_pk}],
         })
         chain = Blockchain([genesis, Block(prev_hash=compute_block_hash(genesis), transaction=eve_to_bob_tx)])
 
@@ -650,7 +882,7 @@ class TestWalletTaintEfficiency:
         for _ in range(self.N_FILLER):
             chain.append(Block(
                 prev_hash=compute_block_hash(chain[-1]),
-                transaction=TransactionContents.from_dict({"inputs": [], "outputs": []}),
+                transaction=Transaction.from_dict({"txinputs": [], "txoutputs": []}),
             ))
 
 
@@ -710,12 +942,12 @@ class TestWalletCreateTransaction:
         Create a wallet that owns one UTXO worth `value` coins and return
         (wallet, chain).  scan_for_coins has already been called.
         """
-        sk, pk = keygen()
-        genesis_tx = TransactionContents.from_dict({
-            "inputs":  [],
-            "outputs": [{"value": value, "recipient": pk}],
+        pk, sk = SignScheme.keygen()
+        genesis_tx = Transaction.from_dict({
+            "txinputs":  [],
+            "txoutputs": [{"value": value, "recipient": pk}],
         })
-        genesis = Block(prev_hash=None, transaction=genesis_tx)
+        genesis = _make_genesis_block(genesis_tx)
         chain = Blockchain([genesis])
         wallet = Wallet(sk, pk)
         wallet.scan_for_coins(chain)
@@ -727,17 +959,17 @@ class TestWalletCreateTransaction:
         Create a wallet that owns one UTXO per entry in `values` (all coinbase
         outputs in separate blocks) and return (wallet, chain).
         """
-        sk, pk = keygen()
-        genesis_tx = TransactionContents.from_dict({
-            "inputs":  [],
-            "outputs": [{"value": values[0], "recipient": pk}],
+        pk, sk = SignScheme.keygen()
+        genesis_tx = Transaction.from_dict({
+            "txinputs":  [],
+            "txoutputs": [{"value": values[0], "recipient": pk}],
         })
-        genesis = Block(prev_hash=None, transaction=genesis_tx)
+        genesis = _make_genesis_block(genesis_tx)
         chain = Blockchain([genesis])
         for v in values[1:]:
-            tx = TransactionContents.from_dict({
-                "inputs":  [],
-                "outputs": [{"value": v, "recipient": pk}],
+            tx = Transaction.from_dict({
+                "txinputs":  [],
+                "txoutputs": [{"value": v, "recipient": pk}],
             })
             chain.append(Block(
                 prev_hash=compute_block_hash(chain[-1]),
@@ -751,38 +983,38 @@ class TestWalletCreateTransaction:
 
     def test_returns_transaction_instance(self):
         wallet, _ = self._funded_wallet(100)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         result = wallet.create_transaction([recipient_pk], [100])
         assert isinstance(result, Transaction)
 
-    def test_transaction_field_is_transaction_contents(self):
+    def test_transaction_has_txinputs_and_txoutputs(self):
         wallet, _ = self._funded_wallet(100)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([recipient_pk], [50])
-        assert isinstance(tx.transaction, TransactionContents)
+        assert hasattr(tx, "txinputs") and hasattr(tx, "txoutputs")
 
     # ── Single recipient ─────────────────────────────────────────────────────
 
     def test_single_recipient_receives_correct_value(self):
         wallet, _ = self._funded_wallet(100)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([recipient_pk], [70])
-        out_map = {o.recipient: o.value for o in tx.transaction.outputs}
+        out_map = {o.recipient: o.value for o in tx.txoutputs}
         assert out_map.get(recipient_pk) == 70
 
     def test_single_recipient_exact_spend_no_change(self):
         """Exact spend: no output should be paid back to the wallet."""
         wallet, _ = self._funded_wallet(100)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([recipient_pk], [100])
-        change = [o for o in tx.transaction.outputs if o.recipient == wallet.get_public_key()]
+        change = [o for o in tx.txoutputs if o.recipient == wallet.get_address()]
         assert change == []
 
     def test_single_recipient_change_returned_to_wallet(self):
         wallet, _ = self._funded_wallet(100)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([recipient_pk], [60])
-        change = [o for o in tx.transaction.outputs if o.recipient == wallet.get_public_key()]
+        change = [o for o in tx.txoutputs if o.recipient == wallet.get_address()]
         assert len(change) == 1
         assert change[0].value == 40
 
@@ -790,27 +1022,27 @@ class TestWalletCreateTransaction:
 
     def test_multiple_recipients_all_receive_correct_values(self):
         wallet, _ = self._funded_wallet(100)
-        bob_pk   = keygen()[1]
-        carol_pk = keygen()[1]
+        bob_pk   = SignScheme.keygen()[0]
+        carol_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([bob_pk, carol_pk], [30, 40])
-        out_map = {o.recipient: o.value for o in tx.transaction.outputs}
+        out_map = {o.recipient: o.value for o in tx.txoutputs}
         assert out_map.get(bob_pk)   == 30
         assert out_map.get(carol_pk) == 40
 
     def test_multiple_recipients_exact_spend_no_change(self):
         wallet, _ = self._funded_wallet(100)
-        bob_pk   = keygen()[1]
-        carol_pk = keygen()[1]
+        bob_pk   = SignScheme.keygen()[0]
+        carol_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([bob_pk, carol_pk], [60, 40])
-        change = [o for o in tx.transaction.outputs if o.recipient == wallet.get_public_key()]
+        change = [o for o in tx.txoutputs if o.recipient == wallet.get_address()]
         assert change == []
 
     def test_multiple_recipients_change_correct(self):
         wallet, _ = self._funded_wallet(100)
-        bob_pk   = keygen()[1]
-        carol_pk = keygen()[1]
+        bob_pk   = SignScheme.keygen()[0]
+        carol_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([bob_pk, carol_pk], [25, 25])
-        change = [o for o in tx.transaction.outputs if o.recipient == wallet.get_public_key()]
+        change = [o for o in tx.txoutputs if o.recipient == wallet.get_address()]
         assert len(change) == 1
         assert change[0].value == 50
 
@@ -819,45 +1051,45 @@ class TestWalletCreateTransaction:
     def test_value_conserved_with_change(self):
         """sum(outputs) must equal sum(inputs) when change is produced."""
         wallet, chain = self._funded_wallet(100)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([recipient_pk], [60])
         # Build a txid→outputs lookup for the chain to resolve input values.
         utxo_map = {}
         for block in chain:
             txid = compute_txid(block.transaction)
-            for i, out in enumerate(block.transaction.outputs):
+            for i, out in enumerate(block.transaction.txoutputs):
                 utxo_map[(txid, i)] = out.value
-        input_total  = sum(utxo_map[(inp.prev_txid, inp.prev_out_idx)] for inp in tx.transaction.inputs)
-        output_total = sum(o.value for o in tx.transaction.outputs)
+        input_total  = sum(utxo_map[(inp.prev_txid, inp.prev_out_idx)] for inp in tx.txinputs)
+        output_total = sum(o.value for o in tx.txoutputs)
         assert input_total == output_total
 
     def test_value_conserved_exact_spend(self):
         """sum(outputs) must equal sum(inputs) when there is no change."""
         wallet, chain = self._funded_wallet(100)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([recipient_pk], [100])
         utxo_map = {}
         for block in chain:
             txid = compute_txid(block.transaction)
-            for i, out in enumerate(block.transaction.outputs):
+            for i, out in enumerate(block.transaction.txoutputs):
                 utxo_map[(txid, i)] = out.value
-        input_total  = sum(utxo_map[(inp.prev_txid, inp.prev_out_idx)] for inp in tx.transaction.inputs)
-        output_total = sum(o.value for o in tx.transaction.outputs)
+        input_total  = sum(utxo_map[(inp.prev_txid, inp.prev_out_idx)] for inp in tx.txinputs)
+        output_total = sum(o.value for o in tx.txoutputs)
         assert input_total == output_total
 
     def test_value_conserved_multi_utxo(self):
         """Value conservation must hold when multiple UTXOs are consumed."""
         # Use distinct values so each block produces a unique txid.
         wallet, chain = self._multi_utxo_wallet([30, 40, 35])
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([recipient_pk], [90])
         utxo_map = {}
         for block in chain:
             txid = compute_txid(block.transaction)
-            for i, out in enumerate(block.transaction.outputs):
+            for i, out in enumerate(block.transaction.txoutputs):
                 utxo_map[(txid, i)] = out.value
-        input_total  = sum(utxo_map[(inp.prev_txid, inp.prev_out_idx)] for inp in tx.transaction.inputs)
-        output_total = sum(o.value for o in tx.transaction.outputs)
+        input_total  = sum(utxo_map[(inp.prev_txid, inp.prev_out_idx)] for inp in tx.txinputs)
+        output_total = sum(o.value for o in tx.txoutputs)
         assert input_total == output_total
 
     # ── Authorization ────────────────────────────────────────────────────────
@@ -865,57 +1097,56 @@ class TestWalletCreateTransaction:
     def test_transaction_is_authorized(self):
         """check_authorization must return True for the wallet's own inputs."""
         wallet, _ = self._funded_wallet(100)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([recipient_pk], [100])
-        owners = [wallet.get_public_key()] * len(tx.transaction.inputs)
+        owners = [wallet.get_address()] * len(tx.txinputs)
         assert tx.check_authorization(owners) is True
 
-    def test_miner_accepts_created_transaction(self):
-        """A miner with the matching UTXO set must accept the created transaction."""
+    def test_validator_accepts_created_transaction(self):
+        """A validator with the matching UTXO set must accept the created transaction."""
         wallet, chain = self._funded_wallet(100)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([recipient_pk], [60])
-        miner = Miner(chain[0])
-        miner.validate_transaction(tx, set())  # must not raise
+        validator = Validator(chain[0])
+        validator.validate_transaction(tx, set())  # must not raise
 
-    def test_miner_accepts_exact_spend(self):
+    def test_validator_accepts_exact_spend(self):
         wallet, chain = self._funded_wallet(100)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([recipient_pk], [100])
-        miner = Miner(chain[0])
-        miner.validate_transaction(tx, set())  # must not raise
+        validator = Validator(chain[0])
+        validator.validate_transaction(tx, set())  # must not raise
 
     # ── Insufficient funds ───────────────────────────────────────────────────
 
     def test_insufficient_funds_raises_value_error(self):
         wallet, _ = self._funded_wallet(50)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         with pytest.raises(ValueError):
             wallet.create_transaction([recipient_pk], [51])
 
     def test_zero_balance_raises_value_error(self):
         """A wallet with no UTXOs must always raise ValueError."""
-        sk, pk = keygen()
-        genesis = Block(
-            prev_hash=None,
-            transaction=TransactionContents.from_dict({"inputs": [], "outputs": []}),
+        pk, sk = SignScheme.keygen()
+        genesis = _make_genesis_block(
+            Transaction.from_dict({"txinputs": [], "txoutputs": []}),
         )
         wallet = Wallet(sk, pk)
         wallet.scan_for_coins(Blockchain([genesis]))
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         with pytest.raises(ValueError):
             wallet.create_transaction([recipient_pk], [1])
 
     def test_exact_balance_does_not_raise(self):
         """Spending exactly the available balance must not raise."""
         wallet, _ = self._funded_wallet(77)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         tx = wallet.create_transaction([recipient_pk], [77])
         assert isinstance(tx, Transaction)
 
     def test_one_over_balance_raises(self):
         """Requesting one coin more than available must raise ValueError."""
         wallet, _ = self._funded_wallet(77)
-        recipient_pk = keygen()[1]
+        recipient_pk = SignScheme.keygen()[0]
         with pytest.raises(ValueError):
             wallet.create_transaction([recipient_pk], [78])
