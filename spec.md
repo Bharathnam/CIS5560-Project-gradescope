@@ -26,7 +26,7 @@ In a real-world system like Bitcoin, many computers each maintain their own copy
 
 In a blockchain-based currency, a **coin** (or more precisely, a coin output) is a record that says: *"some amount of value belongs to this address."* Coins are not physical objects or even stored as a balance somewhere. They are entries in the ledger that have been created (as an output of some past transaction) and not yet consumed (spent as an input to a later transaction).
 
-The quantity of a coin is its **value** — an integer in our system. A coin is always associated with a **recipient**, which is a key or puclic address that names who owns it.
+The quantity of a coin is its **value** — an integer in our system. A coin is always associated with a **recipient**, which is a key or public address that names who owns it.
 
 ---
 
@@ -470,8 +470,9 @@ def create_transaction(self, recipients: list[address], values: list[int]) -> Tr
 Construct and authorize a transaction that pays each recipient the corresponding value, funded from this wallet's currently known UTXOs.
 
 `scan_for_coins` will always be called *before* this method, so the wallet's UTXO set is up to date. If the wallet's available balance is insufficient to cover the total requested value, raise `ValueError`.
-When selecting UTXOs to fund this transaction, any selection that covers the requested value is acceptable
+When selecting UTXOs to fund this transaction, any selection that covers the requested value is acceptable.
 When inputs exceed the total payment, include a change output back to this wallet for the difference. Return a fully authorized `Transaction`.
+
 ---
 
 ## 5. Testing Structure
@@ -498,7 +499,7 @@ Beyond `test_micro.py`, the Gradescope autograder runs a larger private test sui
 - **Efficiency.** Whether your UTXO lookup is fast enough to handle large UTXO sets, whether incremental scanning processes only new blocks, and whether taint classification avoids redundant traversal across repeated calls.
 - **Additional correctness edge cases** beyond what `test_micro.py` covers.
 
-**Passing all public/private is necessary but not sufficient for a full grade.** A correct-looking implementation that is insecure or inefficient will not receive full credit. Use the public tests as an integration and correctness baseline, and the private tests as a baseline for efficiency and security. Course staff will ultimately review your implementations when determining a final grade.
+**Passing all public and private tests is necessary but not sufficient for a full grade.** A correct-looking implementation that is insecure or inefficient will not receive full credit. Use the public tests as an integration and correctness baseline, and the private tests as a baseline for efficiency and security. Course staff will ultimately review your implementations when determining a final grade.
 
 ---
 
