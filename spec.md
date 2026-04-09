@@ -209,7 +209,7 @@ Our project uses the UTXO model described in §1. Concretely, a transaction cont
 - **txinputs** — references to previously created outputs, each identified by a `prev_txid` (the transaction ID of the prior transaction) and a `prev_out_idx` (the index of the specific output within that transaction).
 - **txoutputs** — new coin allocations, each specifying a `value` (integer) and a `recipient` (an `address`).
 
-`Transaction` (defined in `transaction.py`) stores `txinputs`, `txoutputs`, and whatever authorization data your scheme requires. Because `Transaction.to_dict()` returns only the inputs and outputs, a transaction's identity — its **txid** — is purely a function of its inputs and outputs, not of how it was authorized. This means txids remain stable whether the transaction is in-memory (with auth data) or deserialized from the chain. Authorization data is persisted separately via `to_full_dict()` / `from_full_dict()` — see §4.2.
+`Transaction` (defined in `transaction.py`) stores `txinputs`, `txoutputs`, and whatever authorization data your scheme requires. `Transaction.to_dict()` is what gets written to disk and hashed — students override it to include their authorization data alongside the core fields. A transaction's **txid** is computed from `to_dict()` output, so it should always be computed after `authorize_tx()` has been called.
 
 The `models.py` file defines:
 
@@ -220,7 +220,7 @@ Block(prev_hash: BlockHash, transaction: Any)   # full Transaction stored in-mem
 Blockchain(blocks: list[Block])
 ```
 
-Each class provides `to_dict()` / `from_dict()` helpers for JSON serialization. `Block.to_dict()` calls `transaction.to_full_dict()` so that authorization data is included when the chain is saved to disk, and `Block.from_dict()` calls `Transaction.from_full_dict()` when loading. The `chain_utils` hashing functions (`compute_block_hash`, `compute_txid`) accept the typed objects directly. `Blockchain` supports Python indexing and slicing — `chain[i]` returns a `Block`, and `chain[i:]` returns a new `Blockchain` (not a plain list).
+Each class provides `to_dict()` / `from_dict()` helpers for JSON serialization. `Block.to_dict()` calls `transaction.to_dict()`, and `Block.from_dict()` calls `Transaction.from_dict()` — students override both to include and restore authorization data. The `chain_utils` hashing functions (`compute_block_hash`, `compute_txid`) accept the typed objects directly. `Blockchain` supports Python indexing and slicing — `chain[i]` returns a `Block`, and `chain[i:]` returns a new `Blockchain` (not a plain list).
 
 The domain wrapper types (`TxID`, `BlockHash`, `Value`, `OutIndex`) can be used anywhere their underlying primitive (`str` or `int`) is accepted. The `address` and `authkey` types are defined in `address.py` — see §4.1 for the full specification. Note that `TxOutput.recipient` is stored as plain `str` in the `models.py` implementation — this keeps `models.py` independent of student code in `address.py`. Because your `address` type will be a `str` subclass, equality comparisons such as `output.recipient == self.get_address()` work correctly across both.
 
@@ -282,25 +282,27 @@ This function must return a freshly generated `(address, authkey)` pair. `Wallet
 
 ### 4.2 `transaction.py` — `Transaction`
 
-`transaction.py` defines the `Transaction` class. The core data model fields (`txinputs`, `txoutputs`) and the serialization methods (`to_dict`, `from_dict`) are pre-implemented in the stub — do not modify them. Default implementations of `to_full_dict` and `from_full_dict` are also pre-implemented but should be overridden to persist your authorization data across `save_chain` / `parse_chain` round-trips. Your required task is to implement the two authorization methods below.
+`transaction.py` defines the `Transaction` class. Base implementations of `to_dict` and `from_dict` are provided that cover the core fields only. Your tasks are to implement the two authorization methods below, and to override `to_dict` and `from_dict` to include and restore your authorization data so it survives `save_chain` / `parse_chain` round-trips.
 
 ---
 
-#### `Transaction.to_full_dict()` / `Transaction.from_full_dict(data)` *(override recommended)*
+#### `Transaction.to_dict()` / `Transaction.from_dict(data)` *(override both)*
 
 ```python
-def to_full_dict(self) -> dict:
+def to_dict(self) -> dict:
     ...
 @classmethod
-def from_full_dict(cls, data: dict) -> "Transaction":
+def from_dict(cls, data: dict) -> "Transaction":
     ...
 ```
 
-Default implementations are pre-provided in the stub. `to_full_dict` defaults to `to_dict()` (auth data not persisted); `from_full_dict` defaults to `from_dict()` (auth data not restored).
+Base implementations are pre-provided. `to_dict` returns only `txinputs` and `txoutputs`; `from_dict` restores only those fields.
 
-Override both to include your authorization data. `Block.to_dict()` calls `to_full_dict()` when saving the chain to disk, and `Block.from_dict()` calls `from_full_dict()` when loading it. If you do not override these, authorization data will not make it onto the chain - which introduces a security issue.
+Override both to include and restore your authorization data. `Block.to_dict()` calls `transaction.to_dict()` when saving the chain, and `Block.from_dict()` calls `Transaction.from_dict()` when loading. If you do not override these, authorization data will not make it onto the chain.
 
-Use `data.get("your_field", default)` when reading optional keys in `from_full_dict` so that old chain files (saved before you added a field) are handled gracefully.
+Use `data.get("your_field", default)` in `from_dict` so that dicts without your auth field (e.g. genesis transactions) are handled gracefully.
+
+Note: `compute_txid()` also calls `to_dict()`, so always call `authorize_tx()` before `compute_txid()`.
 
 ---
 
@@ -379,7 +381,7 @@ The validator enforces the following rules on every submitted transaction:
 def append_block(self, signed_tx: Transaction, blocklist: set[address] | None = None) -> None:
 ```
 
-Validate the signed transaction, then append it to `self.chain` as a new block. The new block's `prev_hash` must equal `compute_block_hash(self.chain[-1])`. The full `signed_tx` is stored in the block, and its authorization data is persisted to disk via `to_full_dict()`, so `check_authorization` can be called on blocks retrieved from the chain in any session.
+Validate the signed transaction, then append it to `self.chain` as a new block. The new block's `prev_hash` must equal `compute_block_hash(self.chain[-1])`. The full `signed_tx` is stored in the block, and its authorization data is persisted via `to_dict()`, so `check_authorization` can be called on blocks retrieved from the chain in any session.
 
 If `blocklist` is `None`, treat it as an empty set — no AML check is performed.
 
@@ -554,4 +556,4 @@ We will provide feedback on the design document before the implementation deadli
 
 ### Deliverable 2 — Implementation (due April 27)
 
-Submit your completed `address.py`, `transaction.py`, `validator.py`, and `wallet.py` via Gradescope. An autograder will run the full test suite and report your score. You may resubmit as many times as you like before the deadline — use Gradescope to check your progress incrementally.
+Submit your completed `address.py`, `transaction.py`, `validator.py`, and `wallet.py` via Gradescope. An autograder will run the full test suite and report your score. You may resubmit as many times as you like before the deadline — use Gradescope to check your progress incrementally. As a reminder, passing all the gradescope tests is nessesary but not sufficient for full points. The course staff will review your implenetation directly during grading, examining security and efficiency properties.

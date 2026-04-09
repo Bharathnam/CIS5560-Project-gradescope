@@ -123,8 +123,8 @@ class Block:
 
     ``transaction`` stores the full Transaction object (including any
     authentication material attached in-memory by the student's implementation).
-    The full transaction including authorization data is written to JSON via
-    ``to_full_dict()``.
+    The full transaction is written to JSON via ``transaction.to_dict()``,
+    which students override to include their authorization data.
     """
 
     prev_hash: BlockHash | None
@@ -133,7 +133,7 @@ class Block:
     def to_dict(self) -> dict:
         return {
             "prev_hash": self.prev_hash,
-            "transaction": self.transaction.to_full_dict(),
+            "transaction": self.transaction.to_dict(),
         }
 
     @classmethod
@@ -142,7 +142,7 @@ class Block:
         ph = data.get("prev_hash")
         return cls(
             prev_hash=BlockHash(ph) if ph is not None else None,
-            transaction=Transaction.from_full_dict(data["transaction"]),
+            transaction=Transaction.from_dict(data["transaction"]),
         )
 
 

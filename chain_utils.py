@@ -72,8 +72,8 @@ def compute_block_hash(block: Block) -> BlockHash:
     Compute the canonical SHA-256 hex hash of a block.
 
     This hash covers both the ``prev_hash`` and ``transaction`` fields.
-    The transaction is serialized via ``Block.to_dict()``, which delegates to
-    ``transaction.to_full_dict()``, so authorization data IS included in the hash.
+    The transaction is serialized via ``transaction.to_dict()``, which students
+    override to include their authorization data.
 
     It is the value stored in the next block's ``prev_hash`` field.
 
@@ -91,10 +91,9 @@ def compute_txid(transaction) -> TxID:
     """
     Compute the canonical txid of a transaction.
 
-    The txid is the SHA-256 hash of the canonical JSON of the transaction's
-    core fields (txinputs and txoutputs).  Authentication material is excluded
-    so the txid is a pure function of the transaction's value-transfer structure
-    and can be computed before or after authorization.
+    The txid is the SHA-256 hash of the canonical JSON of ``transaction.to_dict()``.
+    Students override ``to_dict()`` to include authorization data, so txid should
+    be computed after ``authorize_tx()`` has been called.
 
     Args:
         transaction: Any object with a ``to_dict()`` method returning the

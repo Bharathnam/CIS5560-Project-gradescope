@@ -25,8 +25,8 @@ from tests.conftest import _make_genesis_block
 
 class TestTransactionSerialization:
     """
-    Verify that to_dict() (core, used for txid/signing) and to_full_dict()
-    (used for chain persistence) diverge once a transaction is authorized.
+    Verify that to_dict() includes authorization data after authorize_tx(),
+    and that from_dict() fully restores it so check_authorization passes.
     """
 
     def _make_signed_tx(self, keys):
@@ -39,15 +39,17 @@ class TestTransactionSerialization:
         tx.authorize_tx([alice_sk])
         return tx
 
-    def test_to_dict_contains_only_core_keys(self, keys):
-        """to_dict must return exactly txinputs and txoutputs — no auth data."""
+    def test_to_dict_includes_auth_data_after_authorization(self, keys):
+        """to_dict must include more than just txinputs/txoutputs after authorization."""
         tx = self._make_signed_tx(keys)
-        assert set(tx.to_dict().keys()) == {"txinputs", "txoutputs"}
+        assert set(tx.to_dict().keys()) > {"txinputs", "txoutputs"}
 
-    def test_to_full_dict_contains_additional_auth_keys(self, keys):
-        """to_full_dict must contain more keys than to_dict after authorization."""
+    def test_from_dict_round_trip_preserves_authorization(self, keys):
+        """A transaction serialized and deserialized via to_dict/from_dict must still pass check_authorization."""
+        alice_sk, alice_pk = keys["alice"]
         tx = self._make_signed_tx(keys)
-        assert set(tx.to_full_dict().keys()) > set(tx.to_dict().keys())
+        tx2 = Transaction.from_dict(tx.to_dict())
+        assert tx2.check_authorization([alice_pk])
 
 
 # ===========================================================================

@@ -181,10 +181,11 @@ the genesis block (which uses a unique timestamp-derived value rather than `null
 
 ### 4.2 Transaction
 
-Authorization data (e.g. signatures) is persisted to disk via `Transaction.to_full_dict()`,
-which is called by `Block.to_dict()` when saving the chain. On load, `Block.from_dict()`
-calls `Transaction.from_full_dict()` to restore it. `Transaction.to_dict()` covers only
-`txinputs` and `txoutputs` and is used solely for txid computation and signing bytes.
+Authorization data (e.g. signatures) is included in `Transaction.to_dict()`, which
+students override to add their auth fields alongside `txinputs` and `txoutputs`.
+`Block.to_dict()` calls `transaction.to_dict()` when saving, and `Block.from_dict()`
+calls `Transaction.from_dict()` to restore it. `compute_txid()` also uses `to_dict()`,
+so txid should always be computed after `authorize_tx()` has been called.
 
 ```json
 {
@@ -254,7 +255,6 @@ is stored in the block). Stored in the next block's `prev_hash` field.
   "version":    1,
   "kdf":        "scrypt",
   "kdf_params": { "n": 16384, "r": 8, "p": 1 },
-  "salt":       "a1b2c3...",
   "nonce":      "d4e5f6...",
   "ciphertext": "7f8a9b..."
 }
@@ -262,9 +262,10 @@ is stored in the block). Stored in the next block's `prev_hash` field.
 
 | Field | Description |
 |-------|-------------|
-| `salt` | 16 random bytes, hex-encoded. Input to scrypt. |
-| `nonce` | 12 random bytes, hex-encoded. AES-GCM nonce. |
+| `nonce` | 12 random bytes, hex-encoded. AES-GCM nonce. Fresh on every `save()` call. |
 | `ciphertext` | AES-256-GCM ciphertext with 16-byte authentication tag appended, hex-encoded. |
+
+The scrypt salt is a fixed domain-separation constant baked into `SymEncScheme` (like `PubEncScheme`'s KDF salt). It is not stored in the wallet file.
 
 The **plaintext** (before encryption) is the UTF-8 encoding of:
 
@@ -520,8 +521,8 @@ Decrypt a wallet file dict and return a `Wallet` instance with the stored keys.
 ### `wallet.save(passphrase) -> dict`
 
 Encrypt the wallet and return a wallet file dict (see §4.5 format). Each call must
-produce a fresh random salt so two saves with the same passphrase yield different
-ciphertexts.
+produce a different result even when the passphrase is the same; the fresh AES-GCM
+nonce generated in `SymEncScheme.enc()` ensures this.
 
 ---
 
@@ -608,7 +609,7 @@ Validate and append a new block. The new block's `prev_hash` must equal
 `compute_block_hash(self.chain[-1])`. On failure, chain and UTXO state must remain
 unmodified. `ValueError` propagates to the caller.
 
-The full signed transaction is stored in the block. Authorization data is also persisted to disk via `to_full_dict()`, so `check_authorization` can be called on blocks retrieved from the chain in any session.
+The full signed transaction is stored in the block. Authorization data is persisted via `to_dict()`, so `check_authorization` can be called on blocks retrieved from the chain in any session.
 
 ---
 
@@ -879,14 +880,12 @@ Calls `Wallet.create().save("pass")` and inspects the returned wallet file dict.
 | Test | Property verified |
 |------|-------------------|
 | `test_save_returns_dict` | `save()` return type is `dict` |
-| `test_required_fields_present` | All 6 required fields present |
+| `test_required_fields_present` | All 5 required fields present |
 | `test_version_is_1` | `version == 1` |
 | `test_kdf_is_scrypt` | `kdf == "scrypt"` |
 | `test_kdf_params_correct` | `{"n": 16384, "r": 8, "p": 1}` |
-| `test_salt_is_hex_string` | Valid hex string |
-| `test_salt_is_16_bytes` | Exactly 16 bytes |
 | `test_nonce_is_12_bytes` | Exactly 12 bytes |
-| `test_two_wallets_have_different_salts` | Fresh randomness on each `save()` call |
+| `test_two_saves_have_independent_randomness` | Fresh nonce on each `save()` call |
 | `test_two_wallets_have_different_keys` | `keygen()` called on each `create()` |
 
 #### `TestWalletLoad` (8 tests)
@@ -907,7 +906,7 @@ Calls `Wallet.create().save("pass")` and inspects the returned wallet file dict.
 | Test | Property verified |
 |------|-------------------|
 | `test_save_then_load` | Round-trip: keys preserved after `save()` + `load()` |
-| `test_save_produces_fresh_salt` | New random salt on every `save()` call |
+| `test_save_produces_fresh_randomness` | New random nonce on every `save()` call |
 | `test_save_wrong_passphrase_cant_open` | File saved with new pass; old pass rejected |
 
 #### `TestWalletScanForCoins` (9 tests)
@@ -1035,7 +1034,7 @@ from signed_transaction import SignedTransaction
 | `test_load_correct_passphrase_returns_wallet` | Returns `Wallet` with key getter methods |
 | `test_load_wrong_passphrase_raises` | Wrong passphrase raises `ValueError` |
 | `test_round_trip_preserves_keys` | Keys survive `save()` → `load()` round-trip |
-| `test_save_produces_fresh_salt_each_call` | Two `save()` calls produce different salts |
+| `test_save_produces_fresh_randomness` | Two `save()` calls produce different nonces |
 
 #### `TestWalletScanForCoins` (9 tests)
 

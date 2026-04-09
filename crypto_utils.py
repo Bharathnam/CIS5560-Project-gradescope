@@ -264,34 +264,24 @@ class SymKey(str):
     """
     AES-256-GCM secret key derived from a passphrase via scrypt.
 
-    Hex-encoded 48-byte value: 16-byte scrypt salt || 32-byte derived key.
-    Total: 96 hex characters.
-
-    The salt is embedded so that the same key can be re-derived by passing it
-    back to ``SymEncScheme.keygen(passphrase, salt_hex=key.salt_hex)``.
+    Hex-encoded 32-byte derived key (64 hex characters).
 
     Properties
     ----------
-    salt_hex  — 32 hex chars (16-byte scrypt salt, stored for re-derivation)
     key_bytes — 32-byte derived AES key
     """
 
     def __new__(cls, value: str) -> "SymKey":
-        if len(value) != 96:
+        if len(value) != 64:
             raise ValueError(
-                f"SymKey must be 96 hex characters (16-byte salt + 32-byte key); got {len(value)}"
+                f"SymKey must be 64 hex characters (32-byte key); got {len(value)}"
             )
         return super().__new__(cls, value)
 
     @property
-    def salt_hex(self) -> str:
-        """16-byte scrypt salt, hex-encoded (32 hex chars)."""
-        return self[:32]
-
-    @property
     def key_bytes(self) -> bytes:
         """32-byte derived AES key."""
-        return bytes.fromhex(self[32:])
+        return bytes.fromhex(self)
 
 
 class SymCiphertext(str):
@@ -404,6 +394,12 @@ class PubEncCiphertext(str):
 
 
 # ---------------------------------------------------------------------------
+# Fixed domain-separation salt for symmetric key derivation from a passphrase.
+# A constant salt is intentional: the passphrase is the sole entropy source, and
+# scrypt's cost parameters make brute-force expensive.
+# Value: ASCII "cis5560-symkey-v" (16 bytes).
+_SYMENC_KDF_SALT = "636973353536302d73796d6b65792d76"
+
 # Symmetric encryption scheme (AES-256-GCM with scrypt KDF)
 # ---------------------------------------------------------------------------
 
@@ -411,37 +407,35 @@ class SymEncScheme:
     """
     A passphrase-based symmetric authenticated-encryption scheme.
 
-    Uses scrypt to derive a 32-byte AES key from the passphrase and a random
-    (or caller-supplied) salt, then encrypts with AES-256-GCM.  The salt is
-    embedded in the returned ``SymKey`` so that the same key can be re-derived
-    from the passphrase in a future session by supplying the stored salt.
+    Uses scrypt with a fixed domain-separation salt to derive a 32-byte AES
+    key from the passphrase, then encrypts with AES-256-GCM.  The same
+    passphrase always produces the same key (like PubEncScheme); randomness
+    per encryption comes from the fresh nonce generated in enc().
 
     Interface
     ---------
-    keygen(passphrase, salt_hex=None)  -> SymKey
-    enc(key, plaintext)               -> SymCiphertext
-    dec(key, ciphertext)              -> bytes
+    keygen(passphrase)   -> SymKey
+    enc(key, plaintext)  -> SymCiphertext
+    dec(key, ciphertext) -> bytes
     """
 
     @staticmethod
-    def keygen(passphrase: str, salt_hex: str | None = None) -> "SymKey":
+    def keygen(passphrase: str) -> "SymKey":
         """
         Derive a ``SymKey`` from *passphrase* using scrypt.
 
+        Uses a fixed domain-separation salt so the same passphrase always
+        produces the same key.  Randomness per save comes from the fresh
+        nonce generated in enc().
+
         Args:
             passphrase: The user's passphrase (unicode string).
-            salt_hex:   Optional hex-encoded 16-byte salt.  If omitted, a fresh
-                        random 16-byte salt is generated.  Supply the stored
-                        ``key.salt_hex`` when re-deriving a key for decryption.
 
         Returns:
-            SymKey — 96 hex chars encoding the 16-byte salt followed by the
-            32-byte derived AES key.
+            SymKey — 64 hex chars (32-byte derived AES key).
         """
-        if salt_hex is None:
-            salt_hex = os.urandom(16).hex()
-        derived = kdf(passphrase, salt_hex)
-        return SymKey(salt_hex + derived.hex())
+        derived = kdf(passphrase, _SYMENC_KDF_SALT)
+        return SymKey(derived.hex())
 
     @staticmethod
     def enc(key: "SymKey", plaintext: bytes) -> "SymCiphertext":

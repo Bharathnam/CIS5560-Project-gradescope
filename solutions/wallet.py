@@ -74,7 +74,7 @@ class Wallet:
                     or kdf_params.get("p") != 1
                 ):
                     raise ValueError("Unsupported KDF parameters")
-                key = SymEncScheme.keygen(passphrase, salt_hex=wallet_file["salt"])
+                key = SymEncScheme.keygen(passphrase)
                 ct = SymCiphertext(wallet_file["nonce"] + wallet_file["ciphertext"])
                 plaintext = SymEncScheme.dec(key, ct)
             else:
@@ -104,7 +104,6 @@ class Wallet:
             "version": 1,
             "kdf": "scrypt",
             "kdf_params": {"n": 16384, "r": 8, "p": 1},
-            "salt": key.salt_hex,
             "nonce": ct.nonce_hex,
             "ciphertext": ct.ciphertext_hex,
         }
