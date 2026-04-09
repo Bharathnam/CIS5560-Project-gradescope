@@ -13,7 +13,7 @@ Provides:
 import hashlib
 import json
 
-from models import Block, Blockchain, Transaction, BlockHash, TxID
+from models import Block, Blockchain, BlockHash, TxID
 
 
 # ---------------------------------------------------------------------------
@@ -50,7 +50,7 @@ def parse_chain(path: str) -> Blockchain:
     return Blockchain([Block.from_dict(b) for b in raw])
 
 
-def parse_transaction(block: Block) -> Transaction:
+def parse_transaction(block: Block):
     """
     Extract and return the Transaction from a Block.
 
@@ -72,9 +72,8 @@ def compute_block_hash(block: Block) -> BlockHash:
     Compute the canonical SHA-256 hex hash of a block.
 
     This hash covers both the ``prev_hash`` and ``transaction`` fields.
-    The transaction is serialized via its ``to_dict()`` method, which covers
-    txinputs and txoutputs (authentication material is not included in the
-    on-disk representation).
+    The transaction is serialized via ``Block.to_dict()``, which delegates to
+    ``transaction.to_full_dict()``, so authorization data IS included in the hash.
 
     It is the value stored in the next block's ``prev_hash`` field.
 
@@ -88,7 +87,7 @@ def compute_block_hash(block: Block) -> BlockHash:
     return BlockHash(hashlib.sha256(serialized).hexdigest())
 
 
-def compute_txid(transaction: Transaction) -> TxID:
+def compute_txid(transaction) -> TxID:
     """
     Compute the canonical txid of a transaction.
 
@@ -98,7 +97,8 @@ def compute_txid(transaction: Transaction) -> TxID:
     and can be computed before or after authorization.
 
     Args:
-        transaction: A Transaction object (from transaction.py or models.RawTransaction).
+        transaction: Any object with a ``to_dict()`` method returning the
+            canonical core fields (txinputs and txoutputs).
 
     Returns:
         Lowercase hex SHA-256 digest (64 characters).

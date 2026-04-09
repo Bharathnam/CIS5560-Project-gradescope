@@ -166,24 +166,25 @@ A chain file is a JSON array of block objects, ordered from genesis (index 0) to
 ```json
 [
   {
-    "prev_hash": null,
-    "transaction": { "inputs": [], "outputs": [...] }
+    "prev_hash": "e3f1...",
+    "transaction": { "txinputs": [], "txoutputs": [...] }
   },
   {
     "prev_hash": "a3f9...",
-    "transaction": { "inputs": [...], "outputs": [...] }
+    "transaction": { "txinputs": [...], "txoutputs": [...], "signatures": [...] }
   }
 ]
 ```
 
-`prev_hash` is `null` for the genesis block and a 64-character lowercase hex SHA-256
-string for all subsequent blocks.
+`prev_hash` is a 64-character lowercase hex SHA-256 string for every block, including
+the genesis block (which uses a unique timestamp-derived value rather than `null`).
 
 ### 4.2 Transaction
 
-Authorization data (e.g. signatures) is stored in-memory only and is **not** persisted.
-`Transaction.to_dict()` covers only `txinputs` and `txoutputs`, so block hashes are
-stable whether the transaction is in-memory or deserialized.
+Authorization data (e.g. signatures) is persisted to disk via `Transaction.to_full_dict()`,
+which is called by `Block.to_dict()` when saving the chain. On load, `Block.from_dict()`
+calls `Transaction.from_full_dict()` to restore it. `Transaction.to_dict()` covers only
+`txinputs` and `txoutputs` and is used solely for txid computation and signing bytes.
 
 ```json
 {
@@ -209,12 +210,12 @@ stable whether the transaction is in-memory or deserialized.
 
 #### Genesis transaction
 
-The genesis transaction has an empty `inputs` list:
+The genesis transaction has an empty `txinputs` list:
 
 ```json
 {
-  "inputs": [],
-  "outputs": [
+  "txinputs": [],
+  "txoutputs": [
     { "value": 100, "recipient": "02ab..." },
     { "value": 50,  "recipient": "03cd..." }
   ]
@@ -607,7 +608,7 @@ Validate and append a new block. The new block's `prev_hash` must equal
 `compute_block_hash(self.chain[-1])`. On failure, chain and UTXO state must remain
 unmodified. `ValueError` propagates to the caller.
 
-The full signed transaction (including in-memory authorization data) is stored in the block, so `check_authorization` can still be called on blocks retrieved from the chain within the same session.
+The full signed transaction is stored in the block. Authorization data is also persisted to disk via `to_full_dict()`, so `check_authorization` can be called on blocks retrieved from the chain in any session.
 
 ---
 

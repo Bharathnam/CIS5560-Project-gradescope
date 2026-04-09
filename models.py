@@ -6,12 +6,10 @@ students while remaining compatible with existing dict/list-based utilities.
 
 Key design notes
 ----------------
-- `RawTransaction` is the minimal transaction data model (inputs + outputs only).
-  It is used internally for deserialization and for constructing genesis blocks.
-  The student-facing `Transaction` class (with authorization methods) lives in
-  transaction.py.
-- `Block.transaction` stores the full Transaction object (including any in-memory
+- `Block.transaction` stores the full Transaction object (including any
   authentication material set by the student's implementation).
+- The student-facing `Transaction` class (with authorization methods) lives in
+  transaction.py. `Block.from_dict` imports it lazily to avoid a circular import.
 - Coin recipients are stored as plain `str` values.  The student's concrete
   `address` type (defined in address.py) is a str subclass, so equality
   comparisons work across both.
@@ -112,42 +110,6 @@ class TxOutput:
 
 
 @dataclass
-class RawTransaction:
-    """
-    Minimal transaction data model: inputs and outputs only.
-
-    Used internally for deserializing blocks from JSON and for constructing
-    genesis transactions.  The student-facing Transaction class — which adds
-    authorization methods — is defined in transaction.py.
-
-    Serialization (to_dict / from_dict) covers only the core fields so that
-    compute_txid is a pure function of the value-transfer structure and
-    compute_block_hash is stable across save/load cycles.
-    """
-
-    txinputs: list[TxInput]
-    txoutputs: list[TxOutput]
-
-    def to_dict(self) -> dict:
-        return {
-            "txinputs": [inp.to_dict() for inp in self.txinputs],
-            "txoutputs": [out.to_dict() for out in self.txoutputs],
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict) -> "RawTransaction":
-        return cls(
-            txinputs=[TxInput.from_dict(inp) for inp in data.get("txinputs", [])],
-            txoutputs=[TxOutput.from_dict(out) for out in data.get("txoutputs", [])],
-        )
-
-
-# Alias kept so that chain_utils and other infrastructure can refer to the
-# base transaction type without caring whether it is Raw or student-extended.
-Transaction = RawTransaction
-
-
-@dataclass
 class Block:
     """A block in the chain, linking to the previous block via prev_hash.
 
@@ -161,7 +123,8 @@ class Block:
 
     ``transaction`` stores the full Transaction object (including any
     authentication material attached in-memory by the student's implementation).
-    Only the core fields (txinputs, txoutputs) are written to JSON.
+    The full transaction including authorization data is written to JSON via
+    ``to_full_dict()``.
     """
 
     prev_hash: BlockHash | None
@@ -170,15 +133,16 @@ class Block:
     def to_dict(self) -> dict:
         return {
             "prev_hash": self.prev_hash,
-            "transaction": self.transaction.to_dict(),
+            "transaction": self.transaction.to_full_dict(),
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> "Block":
+        from transaction import Transaction  # lazy import — transaction.py imports models, not vice versa
         ph = data.get("prev_hash")
         return cls(
             prev_hash=BlockHash(ph) if ph is not None else None,
-            transaction=Transaction.from_dict(data["transaction"]),
+            transaction=Transaction.from_full_dict(data["transaction"]),
         )
 
 

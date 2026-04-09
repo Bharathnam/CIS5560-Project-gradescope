@@ -14,9 +14,40 @@ from chain_utils import compute_txid, compute_block_hash
 from wallet import Wallet
 from transaction import Transaction
 from validator import Validator
-from models import Block, Blockchain
+from models import Block, Blockchain, TxInput, TxOutput, TxID, OutIndex, Value
 
 from tests.conftest import _make_genesis_block
+
+
+# ===========================================================================
+# Transaction serialization: to_dict vs to_full_dict
+# ===========================================================================
+
+class TestTransactionSerialization:
+    """
+    Verify that to_dict() (core, used for txid/signing) and to_full_dict()
+    (used for chain persistence) diverge once a transaction is authorized.
+    """
+
+    def _make_signed_tx(self, keys):
+        alice_sk, alice_pk = keys["alice"]
+        fake_txid = TxID("a" * 64)
+        tx = Transaction(
+            txinputs=[TxInput(prev_txid=fake_txid, prev_out_idx=OutIndex(0))],
+            txoutputs=[TxOutput(value=Value(10), recipient=alice_pk)],
+        )
+        tx.authorize_tx([alice_sk])
+        return tx
+
+    def test_to_dict_contains_only_core_keys(self, keys):
+        """to_dict must return exactly txinputs and txoutputs — no auth data."""
+        tx = self._make_signed_tx(keys)
+        assert set(tx.to_dict().keys()) == {"txinputs", "txoutputs"}
+
+    def test_to_full_dict_contains_additional_auth_keys(self, keys):
+        """to_full_dict must contain more keys than to_dict after authorization."""
+        tx = self._make_signed_tx(keys)
+        assert set(tx.to_full_dict().keys()) > set(tx.to_dict().keys())
 
 
 # ===========================================================================

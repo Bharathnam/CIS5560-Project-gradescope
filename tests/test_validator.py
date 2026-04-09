@@ -15,7 +15,7 @@ from chain_utils import compute_txid, compute_block_hash
 
 from validator import Validator
 from transaction import Transaction as StudentTransaction
-from models import Block, Transaction, TxInput, TxOutput, Value, OutIndex, TxID
+from models import Block, TxInput, TxOutput, Value, OutIndex, TxID
 from address import authkey as AuthKey, generate_addr_and_key
 from tests.conftest import _make_signed_tx, _make_genesis_block
 
@@ -59,7 +59,7 @@ class TestValidatorInit:
         """A genesis block with one output makes exactly that output spendable."""
         alice_sk, alice_pk = keys["alice"]
         bob_pk = keys["bob"][1]
-        tx = Transaction.from_dict({
+        tx = StudentTransaction.from_dict({
             "txinputs": [],
             "txoutputs": [{"value": 999, "recipient": alice_pk}],
         })
@@ -312,7 +312,7 @@ class TestValidatorValidateTransaction:
         attacker_dest  = SignScheme.keygen()[0]
 
         genesis = _make_genesis_block(
-            Transaction.from_dict({
+            StudentTransaction.from_dict({
                 "txinputs":  [],
                 "txoutputs": [{"value": 100, "recipient": str(victim_addr)}],
             })

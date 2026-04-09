@@ -81,7 +81,7 @@ def _make_genesis(outputs):
 
     outputs: list of {"value": int, "recipient": address_hex}
     """
-    from models import Transaction as BaseTx
+    from transaction import Transaction as BaseTx
     tx = BaseTx.from_dict({"txinputs": [], "txoutputs": outputs})
     ts_hash = BlockHash(hashlib.sha256(str(time.time_ns()).encode()).hexdigest())
     return Block(prev_hash=ts_hash, transaction=tx)

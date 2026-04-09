@@ -12,12 +12,15 @@ class Transaction:
     A transaction: a list of inputs, a list of outputs, and whatever
     authorization data your scheme requires.
 
-    The data model fields and serialization methods below are pre-implemented.
-    Your task is to implement the two authorization methods at the bottom.
+    The core data model fields and serialization methods (to_dict, from_dict)
+    are pre-implemented — do not modify them.  Your tasks are:
+      1. Implement authorize_tx and check_authorization (required).
+      2. Override to_full_dict and from_full_dict so that
+         authorization data survives save_chain / parse_chain round-trips.
 
     You may add any additional attributes to store authorization data —
     for example, a list of signatures or MAC tags.  The only constraint is
-    that authorization data must NOT be included in to_dict() output, so
+    that authorization data must NOT be included in the provided to_dict() output, so
     that txids remain stable regardless of how a transaction was authorized.
 
     Implementation note — two valid approaches for storing authorization data:
@@ -38,7 +41,7 @@ class Transaction:
     txoutputs: list[TxOutput]
 
     # -----------------------------------------------------------------------
-    # Pre-implemented: data model and serialization — do not modify
+    # Pre-implemented: core data model — do not modify
     # -----------------------------------------------------------------------
 
     def to_dict(self) -> dict:
@@ -55,6 +58,47 @@ class Transaction:
             txinputs=[TxInput.from_dict(inp) for inp in data.get("txinputs", [])],
             txoutputs=[TxOutput.from_dict(out) for out in data.get("txoutputs", [])],
         )
+
+    # -----------------------------------------------------------------------
+    # Override to persist authorization data to disk
+    # The defaults below fall back to to_dict / from_dict, which means auth
+    # data is NOT saved.  Override both methods to include your auth fields.
+    # -----------------------------------------------------------------------
+
+    def to_full_dict(self) -> dict:
+        """
+        Return a dict containing the full transaction including authorization
+        data (e.g., signatures or MAC tags). Called by Block.to_dict() when
+        persisting the chain to disk.
+
+        Requirements:
+          - Must include everything in to_dict() (txinputs, txoutputs).
+          - Must also include your authorization fields (e.g., self.signatures).
+          - from_full_dict() must be able to reconstruct a transaction that
+            passes check_authorization() from this dict.
+
+        Note: This dict is NOT used for txid computation — to_dict() is.
+        Default: returns to_dict() only (no auth persisted until you override).
+        """
+        return self.to_dict()
+
+    @classmethod
+    def from_full_dict(cls, data: dict) -> "Transaction":
+        """
+        Reconstruct a Transaction including its authorization data from a dict
+        produced by to_full_dict(). Called by Block.from_dict() when loading
+        a chain from disk.
+
+        Requirements:
+          - Must reconstruct txinputs and txoutputs (as from_dict() does).
+          - Must also restore your authorization fields so that
+            check_authorization() returns True on the result.
+          - Use data.get("your_field", default) to handle old chain files
+            that predate this field.
+
+        Default: returns from_dict() result only (no auth restored until you override).
+        """
+        return cls.from_dict(data)
 
     # -----------------------------------------------------------------------
     # To implement

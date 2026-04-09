@@ -59,6 +59,19 @@ class Transaction:
             txoutputs=[TxOutput.from_dict(out) for out in data.get("txoutputs", [])],
         )
 
+    def to_full_dict(self) -> dict:
+        """Serialize the full transaction including ECDSA signatures."""
+        d = self.to_dict()
+        d["signatures"] = [str(sig) for sig in self.signatures]
+        return d
+
+    @classmethod
+    def from_full_dict(cls, data: dict) -> "Transaction":
+        """Reconstruct a Transaction including its ECDSA signatures."""
+        tx = cls.from_dict(data)
+        tx.signatures = [Signature(s) for s in data.get("signatures", [])]
+        return tx
+
     def authorize_tx(self, authkeys: list[authkey]) -> None:
         """
         Sign every input with the corresponding authkey, storing signatures in-place.
