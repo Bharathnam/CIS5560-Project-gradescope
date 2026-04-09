@@ -50,9 +50,8 @@ class Signature(str):
 
 class SignPublicKey(str):
     """
-    secp256k1 compressed public key, hex-encoded (66 hex chars / 33 bytes).
-
-    Serves as a recipient address in the signature-based scheme.
+    Signature public key for the ECDSA signature scheme.
+    Internally it is hex-encoded as 66 hex chars or 33 bytes.
     """
 
     def __new__(cls, value: str) -> "SignPublicKey":
@@ -65,9 +64,8 @@ class SignPublicKey(str):
 
 class SignPrivateKey(str):
     """
-    secp256k1 private scalar, hex-encoded (64 hex chars / 32 bytes).
-
-    Serves as the authorization key in the signature-based scheme.
+    Signature secret key for the ECDSA signature scheme.
+    Internally it is hex-encoded as 64 hex chars or 32 bytes.
     """
 
     def __new__(cls, value: str) -> "SignPrivateKey":
@@ -84,10 +82,8 @@ class SignPrivateKey(str):
 
 class MacTag(str):
     """
-    An HMAC-SHA256 authentication tag, hex-encoded (64 hex chars / 32 bytes).
-
-    This is the MAC-scheme analogue of ``Signature``: a fixed-length output
-    produced by ``MacScheme.tag()`` and verified by ``MacScheme.verify()``.
+    An HMAC-SHA256 authentication tag.
+    Internally it is hex-encoded as 64 hex chars or 32 bytes.
     """
 
     def __new__(cls, value: str) -> "MacTag":
@@ -100,10 +96,8 @@ class MacTag(str):
 
 class MacKey(str):
     """
-    HMAC-SHA256 shared key, hex-encoded (64 hex chars / 32 bytes).
-
-    Because HMAC is a symmetric scheme, the same key is used for both tagging
-    and verification.  ``MacScheme.keygen()`` produces a single ``MacKey``.
+    HMAC-SHA256 secret key.
+    Internally it is hex-encoded as 64 hex chars or 32 bytes.
     """
 
     def __new__(cls, value: str) -> "MacKey":
@@ -132,12 +126,12 @@ class SignScheme:
     @staticmethod
     def keygen() -> tuple[SignPublicKey, SignPrivateKey]:
         """
-        Generate a fresh secp256k1 keypair.
+        Generate a fresh ECDSA keypair.
 
         Returns:
             (pk, sk) where:
-              pk — SignPublicKey (66 hex chars, 33-byte compressed SEC point)
-              sk — SignPrivateKey (64 hex chars, 32-byte private scalar)
+              pk — SignPublicKey 
+              sk — SignPrivateKey
         """
         private_key = ec.generate_private_key(ec.SECP256K1())
         sk_int = private_key.private_numbers().private_value
@@ -152,16 +146,16 @@ class SignScheme:
     @staticmethod
     def sign(sk: SignPrivateKey, message_bytes: bytes) -> str:
         """
-        ECDSA-sign message_bytes with the given secp256k1 secret key.
+        Sign message_bytes with the given secret key.
 
         Internally hashes message_bytes with SHA-256 before signing.
 
         Args:
-            sk:            SignPrivateKey (64 hex chars).
+            sk:            SignPrivateKey
             message_bytes: Arbitrary bytes to sign.
 
         Returns:
-            DER-encoded ECDSA signature as a ``Signature`` (hex string).
+            ``Signature`` (hex string).
         """
         sk_int = int(sk, 16)
         private_key = ec.derive_private_key(sk_int, ec.SECP256K1())
@@ -174,9 +168,9 @@ class SignScheme:
         Verify a DER-encoded ECDSA signature.
 
         Args:
-            pk:            SignPublicKey (66 hex chars).
+            pk:            SignPublicKey
             message_bytes: The original message bytes that were signed.
-            signature_hex: DER-encoded ECDSA signature as a hex string.
+            signature_hex: ECDSA signature as a hex string.
 
         Returns:
             True if the signature is valid, False otherwise.
@@ -200,10 +194,6 @@ class MacScheme:
     """
     A MAC authentication scheme built on HMAC-SHA256.
 
-    Unlike SignScheme, MAC is symmetric: a single shared key is used for both
-    producing and verifying tags.  ``keygen()`` therefore returns one ``MacKey``
-    rather than a (public, private) pair.
-
     Interface
     ---------
     keygen()              -> MacKey
@@ -217,7 +207,7 @@ class MacScheme:
         Generate a fresh random HMAC-SHA256 key.
 
         Returns:
-            MacKey — 64 hex chars (32 bytes), used for both tagging and verification.
+            MacKey
         """
         return MacKey(os.urandom(32).hex())
 
@@ -227,11 +217,11 @@ class MacScheme:
         Compute an HMAC-SHA256 authentication tag over message_bytes.
 
         Args:
-            key:           MacKey (64 hex chars, 32-byte shared key).
+            key:           MacKey
             message_bytes: Arbitrary bytes to authenticate.
 
         Returns:
-            MacTag — HMAC-SHA256 digest, hex-encoded (64 hex chars / 32 bytes).
+            MacTag
         """
         return MacTag(hmac.new(bytes.fromhex(key), message_bytes, hashlib.sha256).hexdigest())
 
@@ -241,7 +231,7 @@ class MacScheme:
         Verify an HMAC-SHA256 tag.
 
         Args:
-            key:           MacKey (64 hex chars, 32-byte shared key).
+            key:           MacKey
             message_bytes: The original message bytes that were tagged.
             tag_hex:       Hex-encoded HMAC-SHA256 tag to verify.
 
@@ -264,8 +254,7 @@ class SymKey(str):
     """
     AES-256-GCM secret key derived from a passphrase via scrypt.
 
-    Hex-encoded 48-byte value: 16-byte scrypt salt || 32-byte derived key.
-    Total: 96 hex characters.
+    Hex-encoded 48-byte value, or 96 hex characters.
 
     The salt is embedded so that the same key can be re-derived by passing it
     back to ``SymEncScheme.keygen(passphrase, salt_hex=key.salt_hex)``.
@@ -300,7 +289,8 @@ class SymCiphertext(str):
 
     Hex-encoded: 12-byte random nonce (24 hex chars) followed by the
     variable-length AES-GCM ciphertext with its 16-byte authentication tag
-    appended.  Minimum total length: 24 + 32 = 56 hex chars.
+    appended.
+    Minimum total length: 24 + 32 = 56 hex chars.
 
     Properties
     ----------
@@ -332,7 +322,8 @@ class SymCiphertext(str):
 
 class PubEncPublicKey(str):
     """
-    secp256k1 compressed public key for ECIES encryption, hex-encoded (66 hex chars / 33 bytes).
+    Public key for ECIES encryption.
+    Internally represented as 66 hex chars / 33 bytes.
 
     Used as the *encryption* key: anyone holding this key can encrypt a message;
     only the holder of the corresponding ``PubEncPrivateKey`` can decrypt it.
@@ -348,7 +339,8 @@ class PubEncPublicKey(str):
 
 class PubEncPrivateKey(str):
     """
-    secp256k1 private scalar for ECIES decryption, hex-encoded (64 hex chars / 32 bytes).
+    Private key for ECIES encryption.
+    Internally represented as 64 hex chars / 32 bytes.
 
     Used as the *decryption* key: the holder can decrypt any ``PubEncCiphertext``
     produced by ``PubEncScheme.enc()`` with the corresponding ``PubEncPublicKey``.
@@ -501,12 +493,9 @@ class PubEncScheme:
     """
     A passphrase-based public-key authenticated-encryption scheme using ECIES.
 
-    ``keygen(passphrase)`` derives a secp256k1 keypair *deterministically* from
+    ``keygen(passphrase)`` derives a ECIES keypair *deterministically* from
     the passphrase (via scrypt with a fixed domain-separation salt), so the same
     passphrase always reproduces the same keypair without storing any extra state.
-    Encryption randomness comes from the ephemeral EC key generated inside
-    ``enc()``, so each call to ``enc()`` produces a different ciphertext even
-    for the same plaintext.
 
     Interface
     ---------
@@ -612,7 +601,7 @@ class PubEncScheme:
 
 def derive_public_key(secret_key_hex: str) -> str:
     """
-    Derive the compressed secp256k1 public key from a private key.
+    Derive a compressed public key from a private key.
 
     Args:
         secret_key_hex: 64-character hex string (32-byte private scalar).

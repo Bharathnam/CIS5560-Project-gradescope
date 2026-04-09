@@ -6,8 +6,6 @@
 
 This section gives you the conceptual background you need before diving into the project. None of it assumes prior experience with blockchains or cryptography.
 
-> **Want to go deeper?** [Learn Me A Bitcoin](https://learnmeabitcoin.com/) is an excellent free resource that covers all of the concepts below — both a non-technical beginner's guide and a technical deep-dive for programmers.
-
 ---
 
 ### What is a Blockchain?
@@ -26,7 +24,7 @@ In a real-world system like Bitcoin, many computers each maintain their own copy
 
 In a blockchain-based currency, a **coin** (or more precisely, a coin output) is a record that says: *"some amount of value belongs to this address."* Coins are not physical objects or even stored as a balance somewhere. They are entries in the ledger that have been created (as an output of some past transaction) and not yet consumed (spent as an input to a later transaction).
 
-The quantity of a coin is its **value** — an integer in our system. A coin is always associated with a **recipient**, which is a key or public address that names who owns it.
+The quantity of a coin is its **value** (represented by an integer in our system). A coin is always associated with a **recipient**, which is a key or public address that names who owns it.
 
 ---
 
@@ -34,8 +32,8 @@ The quantity of a coin is its **value** — an integer in our system. A coin is 
 
 A **transaction** is the mechanism by which coins move from one owner to another. It has two parts:
 
-- **Inputs** — references to existing coins that the sender wants to spend. Each input names a specific coin output from a previous transaction.
-- **Outputs** — new coin allocations created by this transaction, each specifying a value and a recipient.
+- **Inputs**, which are references to existing coins that the sender wants to spend. Each input names a specific coin output from a previous transaction.
+- **Outputs**, which are new coin allocations created by this transaction, each specifying a value and a recipient.
 
 For a transaction to be valid, the sender must *prove* they own the coins they are spending. This proof is called **authorization**. The validator checks this authorization before accepting the transaction.
 
@@ -48,10 +46,10 @@ A transaction that creates coins without consuming any inputs is called a **gene
 In a blockchain system, a **validator** is responsible for:
 
 1. Receiving proposed transactions from users.
-2. **Validating** those transactions — checking that the sender owns the coins they are trying to spend, that no coins are created from thin air, and that no rules are violated.
+2. **Validating** those transactions by (a) checking that the sender owns the coins they are trying to spend, that (b) no coins are created from thin air, and that (c) no rules are violated.
 3. **Appending** valid transactions to the chain as new blocks.
 
-In a real network with proof-of-work, many competing nodes race to add the next block and earn a reward. Our project does not use proof-of-work or any mining mechanism — there is a single authoritative validator that validates and appends.
+In a real network with proof-of-work, many competing nodes race to add the next block and earn a reward. Our project does not use proof-of-work or any mining mechanism; instead, there is a single authoritative validator that validates and appends.
 
 ---
 
@@ -59,7 +57,7 @@ In a real network with proof-of-work, many competing nodes race to add the next 
 
 A **wallet** is the user-facing component of a blockchain system. Its core responsibilities are:
 
-1. **Generating and storing key material** — an address (shared, so others can send coins to you) and an authorization key (kept secret, so you can prove you own them).
+1. **Generating and storing key material**: an address that is meant to be shared, so that users can send coins to each other, and an authorization key that should be kept secret to allow proving ownership of coins.
 2. **Scanning the blockchain** to find which outputs belong to you and which are still unspent.
 3. **Building transactions** that spend your coins to pay others.
 
@@ -78,7 +76,7 @@ A coin output that has not yet been consumed is called a **UTXO** (Unspent Trans
 - **Creates** one or more new UTXOs as outputs (assigning value to recipients).
 - Must be **value-preserving**: the total value in equals the total value out.
 
-The only exception is the **genesis transaction** — the very first transaction, which creates coins from nothing. Every coin in the system is ultimately traceable back to a genesis output.
+The only exception is the **genesis transaction**, which is the very first transaction that creates coins from nothing. Every coin in the system is ultimately traceable back to a genesis output.
 
 ---
 
@@ -88,9 +86,9 @@ AML is the practice of preventing proceeds from illegal activity from circulatin
 
 The system enforces AML at two levels:
 
-1. **Validator-side (preventive):** The validator refuses to include any transaction that pays an output to a blocklisted address. This stops new tainted funds from entering circulation.
+1. **Validator-side:** The validator refuses to include any transaction that pays an output to a blocklisted address. This stops new tainted funds from entering circulation.
 
-2. **Wallet-side (analytical):** Even if tainted funds already exist on the chain, a wallet owner may want to know whether any of their own coins can be traced back to a blocklisted address. A coin is **tainted** if any output anywhere in its full ancestry (following transaction inputs recursively back to genesis) was ever paid to a blocklisted address.
+2. **Wallet-side:** Even if tainted funds already exist on the chain, a wallet owner may want to know whether any of their own coins can be traced back to a blocklisted address. A coin is **tainted** if any output anywhere in its full ancestry (following transaction inputs recursively back to genesis) was ever paid to a blocklisted address.
 
 ---
 
@@ -250,9 +248,11 @@ When designing your transaction authorization and validation logic, consider wha
 
 ### 3.2 Wallet Adversary
 
-The wallet adversary's target is the wallet's saved state. They can obtain and read a saved wallet file from disk or storage, but they have no access to the wallet's in-memory state — they cannot observe the wallet during an active session. Whatever they are able to extract from the saved file, they will use for personal gain.
+The wallet adversary's target is the wallet's saved state. They can obtain and read a saved wallet file from disk or storage, but they have no access to the wallet's in-memory state, and, in particular, cannot observe the wallet during an active session. Whatever they are able to extract from the saved file, they will use for personal gain.
 
-**Capability boundary.** The wallet adversary operates entirely outside the running system. They cannot submit transactions, interact with the validator, or observe in-memory key material — their only foothold is the wallet file at rest.
+The wallet adversary operates entirely outside the running system.
+They cannot submit transactions, interact with the validator, or observe in-memory key material.
+Their only foothold is the wallet file at rest.
 
 When designing your wallet storage scheme, consider what an adversary who possesses a copy of the wallet file could do with it, and ensure that your design denies them meaningful advantage.
 
@@ -260,7 +260,7 @@ When designing your wallet storage scheme, consider what an adversary who posses
 
 ## 4. Function and File Responsibilities
 
-This section describes what you are responsible for implementing in each file. It explains the **interface and correctness-level behavior** of each component. How you design the internals — data structures, signing schemes, encryption formats — is up to you. The threat model in §3 carries the security expectations.
+This section describes what you are responsible for implementing in each file. It explains the **interface and correctness-level behavior** of each component. How you design the internals-—-data structures, signing schemes, encryption formats-—-is up to you. The threat model in §3 carries the security expectations.
 
 ---
 
@@ -296,9 +296,9 @@ def from_full_dict(cls, data: dict) -> "Transaction":
     ...
 ```
 
-Default implementations are pre-provided in the stub. `to_full_dict` defaults to `to_dict()` (auth data not persisted); `from_full_dict` defaults to `from_dict()` (auth data not restored).
+Default implementations are provided in the stub. `to_full_dict` defaults to `to_dict()` (auth data not persisted); `from_full_dict` defaults to `from_dict()` (auth data not restored).
 
-Override both to include your authorization data. `Block.to_dict()` calls `to_full_dict()` when saving the chain to disk, and `Block.from_dict()` calls `from_full_dict()` when loading it. If you do not override these, authorization data will not make it onto the chain - which introduces a security issue.
+Override both to include your authorization data. `Block.to_dict()` calls `to_full_dict()` when saving the chain to disk, and `Block.from_dict()` calls `from_full_dict()` when loading it. If you do not override these, authorization data will not make it onto the chain, which introduces a security issue in a real system: a malicious validator could add unauthorized transactions to the chain, and later users wouldn't be able to detect this.
 
 Use `data.get("your_field", default)` when reading optional keys in `from_full_dict` so that old chain files (saved before you added a field) are handled gracefully.
 
@@ -324,11 +324,11 @@ You decide what authorization data to compute, how to compute it, and how to sto
 def check_authorization(self, input_addresses: list[address]) -> bool:
 ```
 
-Given a list of addresses (one per input, in input order), return `True` if `self`'s authorization data is valid for those owners and for `self`'s inputs and outputs. Return `False` for any failure — mismatched counts, invalid data, wrong keys — and **never raise an exception**.
+Given a list of addresses (one per input, in input order), return `True` if `self`'s authorization data is valid for those owners and for `self`'s inputs and outputs. Return `False` for any failure-—-mismatched counts, invalid data, wrong keys---and **never raise an exception**.
 
 The validator calls this method as a black box. It passes the `address` of each UTXO owner in input order and trusts the result. Whether the authorization check provides genuine security is entirely determined by your design.
 
-`crypto_utils.py` provides several cryptographic scheme classes with signing and MAC functionality, each exposing keygen, sign-or-tag, and verify. Read the docstrings there to understand what is available.
+`crypto_utils.py` provides several cryptographic primitives, including symmetric and asymmetric encryption, and MACs and signatures. You will likely need to use one of these to implement your authorization; read the docstrings in `crypto_utils.py` to understand what is available.
 
 ---
 
@@ -351,7 +351,7 @@ def __init__(self, genesis_block: Block) -> None:
 
 Initialize the validator from a genesis block. After construction, `self.chain` must be a `Blockchain` containing exactly the genesis block, and the genesis transaction's outputs must be immediately available as spendable UTXOs.
 
-You must choose a data structure to track unspent outputs. **Include a short comment in your code** explaining what you chose and why it is appropriate for the operations the validator needs to perform. Consider both the lookup and update paths, and think carefully about worst-case performance — the grading suite includes efficiency tests.
+You must choose a data structure to track unspent outputs. **Include a short comment in your code** explaining what you chose and why it is appropriate for the operations the validator needs to perform. Consider both the lookup and update paths, and think carefully about worst-case performance, as the grading suite includes efficiency tests.
 
 ---
 
@@ -365,11 +365,11 @@ Validate a `Transaction` against the current UTXO state. Raise `ValueError` (wit
 
 The validator enforces the following rules on every submitted transaction:
 
-1. **No duplicate inputs** — the same output cannot be referenced more than once within a single transaction.
-2. **All inputs exist** — every referenced `(prev_txid, prev_out_idx)` pair must be a currently unspent output.
-3. **Value conservation** — the sum of output values must equal the sum of input values.
-4. **AML compliance** — no output may pay to an address in `blocklist`.
-5. **Transaction authorization** — the transaction must be authorized by the rightful owners of all inputs, verified by calling `signed_tx.check_authorization(input_owners)` where `input_owners` is the list of addresses of the UTXO owners in input order.
+1. **No duplicate inputs**: the same output cannot be referenced more than once within a single transaction.
+2. **All inputs exist**: every referenced `(prev_txid, prev_out_idx)` pair must be a currently unspent output.
+3. **Value conservation**: the sum of output values must equal the sum of input values.
+4. **AML compliance**: no output may pay to an address in `blocklist`.
+5. **Transaction authorization**: the transaction must be authorized by the rightful owners of all inputs, verified by calling `signed_tx.check_authorization(input_owners)` where `input_owners` is the list of addresses of the UTXO owners in input order.
 
 ---
 
@@ -381,7 +381,7 @@ def append_block(self, signed_tx: Transaction, blocklist: set[address] | None = 
 
 Validate the signed transaction, then append it to `self.chain` as a new block. The new block's `prev_hash` must equal `compute_block_hash(self.chain[-1])`. The full `signed_tx` is stored in the block, and its authorization data is persisted to disk via `to_full_dict()`, so `check_authorization` can be called on blocks retrieved from the chain in any session.
 
-If `blocklist` is `None`, treat it as an empty set — no AML check is performed.
+If `blocklist` is `None`, treat it as an empty set, which means that AML checks can be skipped.
 
 If validation fails, raise `ValueError` and leave the chain and UTXO state entirely unchanged.
 
@@ -393,9 +393,9 @@ The `Wallet` class stores key material (an `address` and `authkey`), scans the b
 
 The `__init__(self, auth_key, addr)` constructor stores the wallet's key material. The stub also pre-implements `get_authkey()`, `get_address()`, and `create()` — do not modify those. Your task is to implement the remaining methods below.
 
-**Wallet assumptions.** Your wallet may assume that any `Blockchain` it receives is internally valid — every block links correctly to its predecessor, every transaction is properly authorized, and UTXO references are consistent. You do not need to validate the chain.
+**Wallet assumptions.** Your wallet may assume that any `Blockchain` it receives is internally valid. That is, it can assume that every block links correctly to its predecessor, every transaction is properly authorized, and UTXO references are consistent. You do not need to validate the chain.
 
-**Chain continuity.** `scan_for_coins` may be called more than once as the chain grows. On each call after the first, the provided chain must be an extension of the chain previously processed — that is, the new chain must be the old chain with zero or more additional blocks appended at the end; the previously seen blocks must still be there, unchanged, at the beginning. If the provided chain is not an extension of the previously processed chain, raise `ValueError`. Raising on a non-extension protects the wallet from accidentally mixing state from incompatible chains.
+**Chain continuity.** `scan_for_coins` may be called more than once as the chain grows. On each call after the first, the provided chain must be an extension of the chain previously processed. That is, the new chain must be the old chain with zero or more additional blocks appended at the end; the previously seen blocks must still be there, unchanged, at the beginning. If the provided chain is not an extension of the previously processed chain, raise `ValueError`. Raising on a non-extension protects the wallet from accidentally mixing state from incompatible chains.
 
 **Calling convention.** `scan_for_coins` will always be called before `classify_coins_by_taint` or `create_transaction`. You may rely on this ordering.
 
@@ -422,9 +422,9 @@ This method is already implemented in the stub. It delegates key generation to `
 def save(self, passphrase: str) -> dict:
 ```
 
-Encrypt the wallet's key material with the given passphrase and return a wallet-file dict. The dict must be JSON-serializable and contain whatever fields your encryption scheme needs to fully reconstruct the wallet's address and authorization key in a new session. The format is up to you — design it around the encryption scheme you choose.
+Encrypt the wallet's key material with the given passphrase and return a wallet-file dict. The dict must be JSON-serializable and contain whatever fields your encryption scheme needs to fully reconstruct the wallet's address and authorization key in a new session. The format is up to you; design it around the encryption scheme you choose.
 
-`crypto_utils.py` provides two encryption schemes — read their docstrings to understand what each one offers and what security properties it provides. Each call to `save()` must produce a different result even when the passphrase is the same; your chosen scheme must use fresh randomness on every call.
+`crypto_utils.py` provides two encryption schemes; read their docstrings to understand what each one offers and what security properties it provides. Each call to `save()` must produce a different result even when the passphrase is the same; your chosen scheme must use fresh randomness on every call.
 
 ---
 
@@ -453,7 +453,7 @@ Scan the blockchain and return the list of UTXOs currently owned by this wallet.
 
 An output is owned by this wallet if `output.recipient == self.get_address()`. An output is unspent if no later transaction in the chain claims it as an input via `txinputs`.
 
-**Repeated calls.** `scan_for_coins` may be called more than once as the chain grows. Each call must return the complete current UTXO set — not just the newly discovered outputs. If the provided chain is empty, return an empty list. On the first non-empty call, scan from genesis. On subsequent calls, if the provided chain is not an extension of the previously processed chain, raise `ValueError`. Consider your design's efficiency when this method is called repeatedly on a growing chain.
+**Repeated calls.** `scan_for_coins` may be called more than once as the chain grows. Each call must return the complete current UTXO set, and not just the newly discovered outputs. If the provided chain is empty, return an empty list. On the first non-empty call, scan from genesis. On subsequent calls, if the provided chain is not an extension of the previously processed chain, raise `ValueError`. Consider your design's efficiency when this method is called repeatedly on a growing chain.
 
 ---
 
@@ -469,7 +469,7 @@ Classify each UTXO owned by this wallet as tainted or untainted given the blockl
 {"tainted": [<utxo>, ...], "untainted": [<utxo>, ...]}
 ```
 
-A UTXO is **tainted** if any output anywhere in its ancestry — tracing transaction inputs back to genesis — was ever paid to a blocklisted address. This is the same definition given in §1 (Anti-Money Laundering).
+A UTXO is **tainted** if any output anywhere in its ancestry (tracing transaction inputs back to genesis) was ever owned by a blocklisted address. This is the same definition given in §1 (Anti-Money Laundering).
 
 Efficiency matters here. The grading suite tests that repeated calls with the same or changing blocklist avoid redundant traversal work. Think carefully about what taint state you can carry forward between calls.
 Note that the blocklist only grows, and never shrinks. That is, entries are only added to the list, and are never removed.
@@ -532,11 +532,12 @@ Identify at least two plausible attacks that the chain adversary might attempt i
 
 Explain how you represent addresses and authorization keys in your implementation. What concrete types did you choose, and why are they appropriate for the roles these values play in the system?
 
+
 #### Transaction
 
 1. Explain how transaction authorization works in your design. What data does your authorization cover, how is it produced, and how is it verified? What security guarantees is your scheme intended to provide?
 
-2. Why is it important to include the authorization data on the chain (and therefore in the '`to_full_dict` and `from_full_dict`)? What could a malicious validator hope to achive if they were omitted?
+2. Why is it important to include the authorization data on the chain (and therefore in the `to_full_dict` and `from_full_dict`)? What could a malicious validator hope to achive if they were omitted?
 
 #### Validator
 
@@ -554,4 +555,4 @@ We will provide feedback on the design document before the implementation deadli
 
 ### Deliverable 2 — Implementation (due April 27)
 
-Submit your completed `address.py`, `transaction.py`, `validator.py`, and `wallet.py` via Gradescope. An autograder will run the full test suite and report your score. You may resubmit as many times as you like before the deadline — use Gradescope to check your progress incrementally.
+Submit your completed `address.py`, `transaction.py`, `validator.py`, and `wallet.py` via Gradescope. An autograder will run the full test suite and report your score. You may resubmit as many times as you like before the deadline. You should use Gradescope to check your progress incrementally.
