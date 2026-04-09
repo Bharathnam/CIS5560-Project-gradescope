@@ -26,7 +26,7 @@ In a real-world system like Bitcoin, many computers each maintain their own copy
 
 In a blockchain-based currency, a **coin** (or more precisely, a coin output) is a record that says: *"some amount of value belongs to this address."* Coins are not physical objects or even stored as a balance somewhere. They are entries in the ledger that have been created (as an output of some past transaction) and not yet consumed (spent as an input to a later transaction).
 
-The quantity of a coin is its **value** — an integer in our system. A coin is always associated with a **recipient**, which is a key or identifier that names who owns it.
+The quantity of a coin is its **value** — an integer in our system. A coin is always associated with a **recipient**, which is a key or puclic address that names who owns it.
 
 ---
 
@@ -457,6 +457,7 @@ Classify each UTXO owned by this wallet as tainted or untainted given the blockl
 A UTXO is **tainted** if any output anywhere in its ancestry — tracing transaction inputs back to genesis — was ever paid to a blocklisted address. This is the same definition given in §1 (Anti-Money Laundering).
 
 Efficiency matters here. The grading suite tests that repeated calls with the same or changing blocklist avoid redundant traversal work. Think carefully about what taint state you can carry forward between calls.
+Note that the blocklist only grows, and never shrinks. That is, entries are only added to the list, and are never removed.
 
 ---
 
@@ -468,8 +469,9 @@ def create_transaction(self, recipients: list[address], values: list[int]) -> Tr
 
 Construct and authorize a transaction that pays each recipient the corresponding value, funded from this wallet's currently known UTXOs.
 
-`scan_for_coins` will always be called before this method, so the wallet's UTXO set is up to date. If the wallet's available balance is insufficient to cover the total requested value, raise `ValueError`. When inputs exceed the total payment, include a change output back to this wallet for the difference. Return a fully authorized `Transaction`.
-
+`scan_for_coins` will always be called *before* this method, so the wallet's UTXO set is up to date. If the wallet's available balance is insufficient to cover the total requested value, raise `ValueError`.
+When selecting UTXOs to fund this transaction, any selection that covers the requested value is acceptable
+When inputs exceed the total payment, include a change output back to this wallet for the difference. Return a fully authorized `Transaction`.
 ---
 
 ## 5. Testing Structure
