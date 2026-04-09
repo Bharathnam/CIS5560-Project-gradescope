@@ -268,28 +268,10 @@ class TestWalletCreateSaveLoad:
         w2 = Wallet.create()
         assert w1.get_address() != w2.get_address()
 
-    def test_save_returns_dict_with_required_fields(self):
-        """
-        Wallet.save must return a dict with at least 'version' and 'ciphertext'.
-        Version 1 (SymEncScheme) additionally requires: kdf, kdf_params, salt, nonce.
-        Version 2 (PubEncScheme / ECIES) requires only version and ciphertext.
-        """
+    def test_save_returns_dict(self):
+        """Wallet.save must return a dict."""
         wf = Wallet.create().save("pass")
         assert isinstance(wf, dict)
-        assert "version" in wf, "Wallet file is missing required field: 'version'"
-        assert "ciphertext" in wf, "Wallet file is missing required field: 'ciphertext'"
-        if wf["version"] == 1:
-            for field in ("kdf", "kdf_params", "salt", "nonce"):
-                assert field in wf, f"Wallet file (v1) is missing required field: '{field}'"
-        else:
-            assert wf["version"] == 2, f"Unknown wallet version: {wf['version']}"
-
-    def test_save_uses_scrypt_kdf(self):
-        """Version-1 (SymEncScheme) wallets must specify scrypt as the KDF."""
-        wf = Wallet.create().save("pass")
-        if wf["version"] == 1:
-            assert wf["kdf"] == "scrypt"
-            assert wf["kdf_params"] == {"n": 16384, "r": 8, "p": 1}
 
     def test_load_correct_passphrase_returns_wallet(self):
         """Loading with the correct passphrase must reconstruct a Wallet."""
@@ -321,18 +303,13 @@ class TestWalletCreateSaveLoad:
 
     def test_save_produces_fresh_randomness_each_call(self):
         """
-        Each save call must produce independent randomness so that two saves of
-        the same wallet with the same passphrase yield different ciphertexts.
-        Version 1: different salts.  Version 2: different ECIES ciphertexts
-        (because a fresh ephemeral key is generated on every enc() call).
+        Each save call must use fresh randomness so that two saves of the same
+        wallet with the same passphrase yield different outputs.
         """
         w = Wallet.create()
         wf1 = w.save("p")
         wf2 = w.save("p")
-        if wf1["version"] == 1:
-            assert wf1["salt"] != wf2["salt"]
-        else:
-            assert wf1["ciphertext"] != wf2["ciphertext"]
+        assert wf1 != wf2
 
 
 # =============================================================================

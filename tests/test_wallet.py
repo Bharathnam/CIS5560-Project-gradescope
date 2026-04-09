@@ -28,53 +28,10 @@ class TestWalletCreate:
         wf = Wallet.create().save("hunter2")
         assert isinstance(wf, dict)
 
-    def test_required_fields_present(self):
-        wf = Wallet.create().save("pass")
-        assert "version" in wf, "Missing field: version"
-        assert "ciphertext" in wf, "Missing field: ciphertext"
-        if wf["version"] == 1:
-            for field in ("kdf", "kdf_params", "salt", "nonce"):
-                assert field in wf, f"Missing v1 field: {field}"
-        else:
-            assert wf["version"] == 2, f"Unknown wallet version: {wf['version']}"
-
-    def test_valid_version(self):
-        assert Wallet.create().save("x")["version"] in (1, 2)
-
-    def test_kdf_is_scrypt_for_v1(self):
-        wf = Wallet.create().save("x")
-        if wf["version"] == 1:
-            assert wf["kdf"] == "scrypt"
-
-    def test_kdf_params_correct_for_v1(self):
-        wf = Wallet.create().save("x")
-        if wf["version"] == 1:
-            assert wf["kdf_params"] == {"n": 16384, "r": 8, "p": 1}
-
-    def test_salt_is_hex_string_for_v1(self):
-        wf = Wallet.create().save("x")
-        if wf["version"] == 1:
-            salt = wf["salt"]
-            assert isinstance(salt, str)
-            bytes.fromhex(salt)  # raises if not valid hex
-
-    def test_salt_is_16_bytes_for_v1(self):
-        wf = Wallet.create().save("x")
-        if wf["version"] == 1:
-            assert len(bytes.fromhex(wf["salt"])) == 16
-
-    def test_nonce_is_12_bytes_for_v1(self):
-        wf = Wallet.create().save("x")
-        if wf["version"] == 1:
-            assert len(bytes.fromhex(wf["nonce"])) == 12
-
     def test_two_saves_have_independent_randomness(self):
         wf1 = Wallet.create().save("same_pass")
         wf2 = Wallet.create().save("same_pass")
-        if wf1["version"] == 1:
-            assert wf1["salt"] != wf2["salt"]
-        else:
-            assert wf1["ciphertext"] != wf2["ciphertext"]
+        assert wf1 != wf2
 
     def test_two_wallets_have_different_keys(self):
         w1 = Wallet.create()
@@ -153,10 +110,7 @@ class TestWalletSave:
         w = Wallet.create()
         wf1 = w.save("p")
         wf2 = w.save("p")
-        if wf1["version"] == 1:
-            assert wf1["salt"] != wf2["salt"]
-        else:
-            assert wf1["ciphertext"] != wf2["ciphertext"]
+        assert wf1 != wf2
 
     def test_save_wrong_passphrase_cant_open(self):
         w = Wallet.create()

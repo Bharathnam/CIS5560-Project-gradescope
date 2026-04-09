@@ -62,31 +62,13 @@ class Wallet:
 
     def save(self, passphrase: str) -> dict:
         """
-        Encrypt the wallet's key material with passphrase and return a wallet
-        file dict. The ciphertext must contain enough information to fully
-        recover the wallet's keypair in a new session.
+        Encrypt the wallet's key material with passphrase and return a
+        JSON-serializable dict. The dict must contain whatever your encryption
+        scheme needs to fully recover the wallet's keypair in a new session.
+        The format is up to you.
 
-        The returned dict must include a "version" field and a "ciphertext"
-        field. Two formats are accepted:
-
-          Version 1 — symmetric encryption:
-            {
-                "version":    1,
-                "kdf":        "scrypt",
-                "kdf_params": {"n": 16384, "r": 8, "p": 1},
-                "salt":       "<16-byte salt, hex-encoded>",
-                "nonce":      "<12-byte nonce, hex-encoded>",
-                "ciphertext": "<AES-GCM ciphertext with 16-byte tag appended, hex-encoded>",
-            }
-
-          Version 2 — public-key encryption:
-            {
-                "version":    2,
-                "ciphertext": "<hex-encoded ciphertext>",
-            }
-
-        Each call to save() must produce a ciphertext that differs from prior
-        calls even when the passphrase is the same.
+        Each call to save() must produce a different dict even when the
+        passphrase is the same — use fresh randomness on every call.
         """
         raise NotImplementedError
 

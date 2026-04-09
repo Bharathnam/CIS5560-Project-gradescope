@@ -407,35 +407,9 @@ This method is already implemented in the stub. It delegates key generation to `
 def save(self, passphrase: str) -> dict:
 ```
 
-Encrypt the wallet's key material with the given passphrase and return a wallet-file dict. The encrypted data must contain enough information to fully reconstruct the wallet's address and authorization key in a new session.
+Encrypt the wallet's key material with the given passphrase and return a wallet-file dict. The dict must be JSON-serializable and contain whatever fields your encryption scheme needs to fully reconstruct the wallet's address and authorization key in a new session. The format is up to you — design it around the encryption scheme you choose.
 
-`crypto_utils.py` provides encryption scheme classes — read the docstrings there to understand what is available. The returned dict must include a `"version"` field and a `"ciphertext"` field. Two formats are accepted:
-
-**Version 1 — symmetric encryption:**
-
-```json
-{
-    "version":    1,
-    "kdf":        "scrypt",
-    "kdf_params": {"n": 16384, "r": 8, "p": 1},
-    "salt":       "<16-byte salt, hex-encoded>",
-    "nonce":      "<12-byte nonce, hex-encoded>",
-    "ciphertext": "<AES-GCM ciphertext with 16-byte tag appended, hex-encoded>"
-}
-```
-
-**Version 2 — public-key encryption:**
-
-```json
-{
-    "version":    2,
-    "ciphertext": "<hex-encoded ciphertext>"
-}
-```
-
-Each call to `save()` must produce a ciphertext that differs from prior calls, even when the passphrase is the same.
-
-> **Connecting the format to `SymEncScheme` (Version 1):** `SymEncScheme.keygen(passphrase)` returns a `SymKey` whose `.salt_hex` property gives the 16-byte salt for the `"salt"` field. `SymEncScheme.enc(key, plaintext)` returns a `SymCiphertext` whose `.nonce_hex` property gives the 12-byte nonce for the `"nonce"` field and whose `.ciphertext_hex` property gives the ciphertext-with-tag for the `"ciphertext"` field. The scrypt cost parameters are exported from `crypto_utils` as `SCRYPT_N`, `SCRYPT_R`, and `SCRYPT_P` — use these to populate `"kdf_params"` rather than hardcoding the values.
+`crypto_utils.py` provides two encryption schemes — read their docstrings to understand what each one offers and what security properties it provides. Each call to `save()` must produce a different result even when the passphrase is the same; your chosen scheme must use fresh randomness on every call.
 
 ---
 
@@ -522,7 +496,7 @@ Beyond `test_micro.py`, the Gradescope autograder runs a larger private test sui
 - **Efficiency.** Whether your UTXO lookup is fast enough to handle large UTXO sets, whether incremental scanning processes only new blocks, and whether taint classification avoids redundant traversal across repeated calls.
 - **Additional correctness edge cases** beyond what `test_micro.py` covers.
 
-**Passing all public tests is necessary but not sufficient for a full grade.** A correct-looking implementation that is insecure or inefficient will not receive full credit. Use the public tests as an integration and correctness baseline, not as a complete characterization of the grading criteria.
+**Passing all public/private is necessary but not sufficient for a full grade.** A correct-looking implementation that is insecure or inefficient will not receive full credit. Use the public tests as an integration and correctness baseline, and the private tests as a baseline for efficiency and security. Course staff will ultimately review your implementations when determining a final grade.
 
 ---
 
