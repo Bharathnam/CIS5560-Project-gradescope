@@ -1,2 +1,29 @@
 __pycache__/
 solutions/__pycache__
+
+# Python bytecode
+*.py[cod]
+*.pyo
+
+# Virtual environments
+.venv/
+.venv312/
+
+# Pytest
+.pytest_cache/
+.cache/
+
+# Distribution / packaging
+*.egg-info/
+dist/
+build/
+
+# Generated zip
+*.zip
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~

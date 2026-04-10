@@ -13,6 +13,7 @@ from chain_utils import compute_txid, compute_block_hash
 
 from wallet import Wallet
 from transaction import Transaction
+from tests.conftest_private import large_chain_and_head  # noqa: F401
 from validator import Validator
 from models import Block, Blockchain, TxInput, TxOutput, TxID, OutIndex, Value
 

@@ -23,9 +23,9 @@ class Validator:
     def __init__(self, genesis_block: Block) -> None:
         raise NotImplementedError
 
-    def validate_transaction(self, signed_tx: Transaction, blocklist: set[address]) -> None:
+    def validate_transaction(self, authed_tx: Transaction, blocklist: set[address]) -> None:
         """
-        Validate a signed transaction against the current UTXO set.
+        Validate a authorized transaction against the current UTXO set.
 
         Raises ValueError if any of the following hold:
           - Any input references a non-existent or already-spent UTXO
@@ -36,12 +36,12 @@ class Validator:
         """
         raise NotImplementedError
 
-    def append_block(self, signed_tx: Transaction, blocklist: set[address] | None = None) -> None:
+    def append_block(self, authed_tx: Transaction, blocklist: set[address] | None = None) -> None:
         """
-        Validate signed_tx and, if valid, append a new Block to self.chain.
+        Validate authed_tx and, if valid, append a new Block to self.chain.
 
         The new block's prev_hash must equal compute_block_hash(self.chain[-1]).
-        The full signed transaction (including any in-memory authentication
+        The full authorized transaction (including any in-memory authentication
         material) is stored in the block.
         If blocklist is None, treat it as an empty set (no AML check).
         Raises ValueError (unchanged chain) if the transaction is invalid.

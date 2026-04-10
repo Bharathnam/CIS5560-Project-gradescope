@@ -114,8 +114,7 @@ def load_blocklist(path: str) -> set[str]:
     """
     Load a blocklist JSON file.
 
-    The file must contain a JSON array of address strings (e.g., compressed
-    secp256k1 public key hex strings when using the signature scheme).
+    The file must contain a JSON array of address strings 
 
     Args:
         path: File system path to the blocklist JSON file.

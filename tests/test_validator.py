@@ -17,7 +17,7 @@ from validator import Validator
 from transaction import Transaction as StudentTransaction
 from models import Block, TxInput, TxOutput, Value, OutIndex, TxID
 from address import authkey as AuthKey, generate_addr_and_key
-from tests.conftest import _make_signed_tx, _make_genesis_block
+from tests.conftest import _make_authorized_tx, _make_genesis_block
 
 
 # ===========================================================================
@@ -38,10 +38,10 @@ class TestValidatorInit:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx_a = _make_signed_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": carol_pk}])
+        tx_a = _make_authorized_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": carol_pk}])
         validator.validate_transaction(tx_a, set())  # should not raise
 
-        tx_b = _make_signed_tx([(g_txid, 1, bob_sk)], [{"value": 50, "recipient": carol_pk}])
+        tx_b = _make_authorized_tx([(g_txid, 1, bob_sk)], [{"value": 50, "recipient": carol_pk}])
         validator.validate_transaction(tx_b, set())  # should not raise
 
     def test_nonexistent_output_not_spendable(self, genesis_block, keys):
@@ -51,7 +51,7 @@ class TestValidatorInit:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx([(g_txid, 2, alice_sk)], [{"value": 100, "recipient": carol_pk}])
+        tx = _make_authorized_tx([(g_txid, 2, alice_sk)], [{"value": 100, "recipient": carol_pk}])
         with pytest.raises(ValueError):
             validator.validate_transaction(tx, set())
 
@@ -67,10 +67,10 @@ class TestValidatorInit:
         validator = Validator(block)
         txid = compute_txid(tx)
 
-        tx = _make_signed_tx([(txid, 0, alice_sk)], [{"value": 999, "recipient": bob_pk}])
+        tx = _make_authorized_tx([(txid, 0, alice_sk)], [{"value": 999, "recipient": bob_pk}])
         validator.validate_transaction(tx, set())  # should not raise
 
-        tx2 = _make_signed_tx([(txid, 1, alice_sk)], [{"value": 999, "recipient": bob_pk}])
+        tx2 = _make_authorized_tx([(txid, 1, alice_sk)], [{"value": 999, "recipient": bob_pk}])
         with pytest.raises(ValueError):
             validator.validate_transaction(tx2, set())
 
@@ -87,10 +87,10 @@ class TestValidatorStateTransitions:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": bob_pk}])
+        tx = _make_authorized_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": bob_pk}])
         validator.append_block(tx)
 
-        tx2 = _make_signed_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": bob_pk}])
+        tx2 = _make_authorized_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": bob_pk}])
         with pytest.raises(ValueError):
             validator.validate_transaction(tx2, set())
 
@@ -101,7 +101,7 @@ class TestValidatorStateTransitions:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 60, "recipient": alice_pk}, {"value": 40, "recipient": bob_pk}],
         )
@@ -109,7 +109,7 @@ class TestValidatorStateTransitions:
         new_txid = compute_txid(tx)
 
         # Both new outputs should now be valid inputs.
-        tx2 = _make_signed_tx([(new_txid, 0, alice_sk)], [{"value": 60, "recipient": bob_pk}])
+        tx2 = _make_authorized_tx([(new_txid, 0, alice_sk)], [{"value": 60, "recipient": bob_pk}])
         validator.validate_transaction(tx2, set())  # should not raise
 
     def test_unrelated_outputs_still_spendable(self, genesis_block, keys):
@@ -121,11 +121,11 @@ class TestValidatorStateTransitions:
         g_txid = compute_txid(genesis_block.transaction)
 
         # Spend only Alice's output (index 0).
-        tx = _make_signed_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": bob_pk}])
+        tx = _make_authorized_tx([(g_txid, 0, alice_sk)], [{"value": 100, "recipient": bob_pk}])
         validator.append_block(tx)
 
         # Bob's genesis output (index 1) should still be spendable.
-        tx2 = _make_signed_tx([(g_txid, 1, bob_sk)], [{"value": 50, "recipient": carol_pk}])
+        tx2 = _make_authorized_tx([(g_txid, 1, bob_sk)], [{"value": 50, "recipient": carol_pk}])
         validator.validate_transaction(tx2, set())  # should not raise
 
 
@@ -140,7 +140,7 @@ class TestValidatorValidateTransaction:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
@@ -154,7 +154,7 @@ class TestValidatorValidateTransaction:
 
         # Build tx with same input twice.  Duplicate check fires before authorization check.
         alice_sk = keys["alice"][0]
-        signed_tx = _make_signed_tx(
+        signed_tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk), (g_txid, 0, alice_sk)],
             [{"value": 200, "recipient": bob_pk}],
         )
@@ -167,7 +167,7 @@ class TestValidatorValidateTransaction:
         validator = Validator(genesis_block)
 
         fake_txid = "a" * 64
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(fake_txid, 0, alice_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
@@ -181,7 +181,7 @@ class TestValidatorValidateTransaction:
 
         # Sign Alice's UTXO with a completely unrelated key — authorization must fail.
         _, wrong_sk = SignScheme.keygen()
-        corrupt = _make_signed_tx(
+        corrupt = _make_authorized_tx(
             [(g_txid, 0, wrong_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
@@ -196,7 +196,7 @@ class TestValidatorValidateTransaction:
         g_txid = compute_txid(genesis_block.transaction)
 
         # Alice's coin is at index 0; sign with Bob's key.
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, bob_sk)],
             [{"value": 100, "recipient": alice_pk}],
         )
@@ -210,7 +210,7 @@ class TestValidatorValidateTransaction:
         g_txid = compute_txid(genesis_block.transaction)
 
         # Input value is 100 but we try to output 101.
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 101, "recipient": bob_pk}],
         )
@@ -223,7 +223,7 @@ class TestValidatorValidateTransaction:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 99, "recipient": bob_pk}],
         )
@@ -236,7 +236,7 @@ class TestValidatorValidateTransaction:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": eve_pk}],
         )
@@ -251,7 +251,7 @@ class TestValidatorValidateTransaction:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 60, "recipient": bob_pk}, {"value": 40, "recipient": eve_pk}],
         )
@@ -267,7 +267,7 @@ class TestValidatorValidateTransaction:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
@@ -283,7 +283,7 @@ class TestValidatorValidateTransaction:
         g_txid = compute_txid(genesis_block.transaction)
 
         # Alice (100) + Bob (50) → Carol (150)
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk), (g_txid, 1, bob_sk)],
             [{"value": 150, "recipient": carol_pk}],
         )
@@ -351,7 +351,7 @@ class TestValidatorAppendBlock:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
@@ -364,7 +364,7 @@ class TestValidatorAppendBlock:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
@@ -380,7 +380,7 @@ class TestValidatorAppendBlock:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 40, "recipient": bob_pk}, {"value": 60, "recipient": alice_pk}],
         )
@@ -388,7 +388,7 @@ class TestValidatorAppendBlock:
         new_txid = compute_txid(tx)
 
         # The spent input can no longer be used.
-        tx_spend_old = _make_signed_tx(
+        tx_spend_old = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": carol_pk}],
         )
@@ -396,7 +396,7 @@ class TestValidatorAppendBlock:
             validator.validate_transaction(tx_spend_old, set())
 
         # Both new outputs are now spendable.
-        tx_spend_new0 = _make_signed_tx(
+        tx_spend_new0 = _make_authorized_tx(
             [(new_txid, 0, bob_sk)],
             [{"value": 40, "recipient": carol_pk}],
         )
@@ -408,7 +408,7 @@ class TestValidatorAppendBlock:
         validator = Validator(genesis_block)
 
         fake_txid = "b" * 64
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(fake_txid, 0, alice_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
@@ -423,7 +423,7 @@ class TestValidatorAppendBlock:
         original_len = len(validator.chain)
 
         fake_txid = "c" * 64
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(fake_txid, 0, alice_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
@@ -439,7 +439,7 @@ class TestValidatorAppendBlock:
         validator = Validator(genesis_block)
         g_txid = compute_txid(genesis_block.transaction)
 
-        tx = _make_signed_tx(
+        tx = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": eve_pk}],
         )
@@ -463,14 +463,14 @@ class TestValidatorAppendBlock:
         g_txid = compute_txid(genesis_block.transaction)
 
         # First spend: valid.
-        tx1 = _make_signed_tx(
+        tx1 = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": bob_pk}],
         )
         validator.append_block(tx1)
 
         # Second spend of the same coin: must be rejected.
-        tx2 = _make_signed_tx(
+        tx2 = _make_authorized_tx(
             [(g_txid, 0, alice_sk)],
             [{"value": 100, "recipient": carol_pk}],
         )

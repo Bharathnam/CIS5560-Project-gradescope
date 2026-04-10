@@ -38,11 +38,11 @@ if os.path.isdir(_solutions_dir):
     import validator         # noqa: F401, E402
     import transaction       # noqa: F401, E402
 
-from crypto_utils import SignScheme
 from chain_utils import compute_txid, compute_block_hash
 from models import Block, BlockHash, Blockchain, TxInput, TxOutput, Value, OutIndex, TxID
+from address import generate_addr_and_key
 
-# Chain building uses the student's own signing implementation.
+# Chain building uses the student's own authorization mechanism.
 # This means the conftest fixtures exercise the student's Transaction
 # end-to-end: authorize_tx() is called to build the chain, and the validator
 # calls check_authorization() as a black box when validating transactions.
@@ -72,9 +72,9 @@ def _make_genesis_block(tx: Transaction) -> Block:
     return Block(prev_hash=ts_hash, transaction=tx)
 
 
-def _make_signed_tx(inputs_info, outputs):
+def _make_authorized_tx(inputs_info, outputs):
     """
-    Build and sign a transaction using the student's Transaction.authorize_tx() instance method.
+    Build and authorize a transaction using the student's Transaction.authorize_tx() instance method.
 
     inputs_info: [(prev_txid, prev_out_idx, authkey_hex), ...]
     outputs:     [{"value": int, "recipient": address_hex}, ...]
@@ -95,15 +95,15 @@ def _make_signed_tx(inputs_info, outputs):
     return tx
 
 
-def _append_block(chain, signed_tx):
+def _append_block(chain, authed_tx):
     """
-    Append a signed transaction as a new block and return the updated chain.
+    Append an authorized transaction as a new block and return the updated chain.
 
-    The full signed transaction (including any in-memory authentication
+    The full authorized transaction (including any in-memory authentication
     material) is stored in the block.
     """
     prev_hash = compute_block_hash(chain[-1])
-    chain.append(Block(prev_hash=prev_hash, transaction=signed_tx))
+    chain.append(Block(prev_hash=prev_hash, transaction=authed_tx))
     return chain
 
 
@@ -117,16 +117,16 @@ def keys():
     Generate five secp256k1 keypairs, returned as a dict keyed by name.
 
     {
-        "alice": (sk_hex, pk_hex),
-        "bob":   (sk_hex, pk_hex),
-        "carol": (sk_hex, pk_hex),
-        "dave":  (sk_hex, pk_hex),
-        "eve":   (sk_hex, pk_hex),   # will be blocklisted
+        "alice": (auth_key_hex, addr_hex),
+        "bob":   (auth_key_hex, addr_hex),
+        "carol": (auth_key_hex, addr_hex),
+        "dave":  (auth_key_hex, addr_hex),
+        "eve":   (auth_key_hex, addr_hex),   # will be blocklisted
     }
     """
     def _kp():
-        pk, sk = SignScheme.keygen()
-        return sk, pk
+        addr, auth_key = generate_addr_and_key()
+        return auth_key, addr
 
     return {
         "alice": _kp(),
@@ -157,19 +157,19 @@ def genesis_block(keys):
         transaction=Transaction(
             txinputs=[],
             txoutputs=[
-                TxOutput(value=100, recipient=alice_pk),
-                TxOutput(value=50,  recipient=bob_pk),
+                TxOutput(value=100, recipient=alice_addr),
+                TxOutput(value=50,  recipient=bob_addr),
             ]
         )
     )
     """
-    alice_pk = keys["alice"][1]
-    bob_pk   = keys["bob"][1]
+    alice_addr = keys["alice"][1]
+    bob_addr   = keys["bob"][1]
     tx = Transaction.from_dict({
         "txinputs": [],
         "txoutputs": [
-            {"value": 100, "recipient": alice_pk},
-            {"value": 50,  "recipient": bob_pk},
+            {"value": 100, "recipient": alice_addr},
+            {"value": 50,  "recipient": bob_addr},
         ],
     })
     return _make_genesis_block(tx)
@@ -182,13 +182,13 @@ def genesis_aml_block(keys):
 
     Uses a timestamp-derived prev_hash (not null).
     """
-    alice_pk = keys["alice"][1]
-    eve_pk   = keys["eve"][1]
+    alice_addr = keys["alice"][1]
+    eve_addr   = keys["eve"][1]
     tx = Transaction.from_dict({
         "txinputs": [],
         "txoutputs": [
-            {"value": 100, "recipient": alice_pk},
-            {"value": 50,  "recipient": eve_pk},
+            {"value": 100, "recipient": alice_addr},
+            {"value": 50,  "recipient": eve_addr},
         ],
     })
     return _make_genesis_block(tx)
@@ -215,36 +215,36 @@ def simple_chain(keys, genesis_block):
         (tx3, 0): 40 → Dave
         (tx4, 0): 60 → Carol
     """
-    alice_sk, alice_pk = keys["alice"]
-    bob_sk,   bob_pk   = keys["bob"]
-    carol_pk = keys["carol"][1]
-    dave_pk  = keys["dave"][1]
+    alice_auth_key, alice_addr = keys["alice"]
+    bob_auth_key,   bob_addr   = keys["bob"]
+    carol_addr = keys["carol"][1]
+    dave_addr  = keys["dave"][1]
 
     chain = Blockchain([genesis_block])
     g_txid = compute_txid(genesis_block.transaction)
 
-    tx1 = _make_signed_tx(
-        [(g_txid, 0, alice_sk)],
-        [{"value": 40, "recipient": bob_pk}, {"value": 60, "recipient": alice_pk}],
+    tx1 = _make_authorized_tx(
+        [(g_txid, 0, alice_auth_key)],
+        [{"value": 40, "recipient": bob_addr}, {"value": 60, "recipient": alice_addr}],
     )
     _append_block(chain, tx1)
     tx1_id = compute_txid(tx1)
 
-    tx2 = _make_signed_tx(
-        [(g_txid, 1, bob_sk)],
-        [{"value": 30, "recipient": carol_pk}, {"value": 20, "recipient": bob_pk}],
+    tx2 = _make_authorized_tx(
+        [(g_txid, 1, bob_auth_key)],
+        [{"value": 30, "recipient": carol_addr}, {"value": 20, "recipient": bob_addr}],
     )
     _append_block(chain, tx2)
 
-    tx3 = _make_signed_tx(
-        [(tx1_id, 0, bob_sk)],
-        [{"value": 40, "recipient": dave_pk}],
+    tx3 = _make_authorized_tx(
+        [(tx1_id, 0, bob_auth_key)],
+        [{"value": 40, "recipient": dave_addr}],
     )
     _append_block(chain, tx3)
 
-    tx4 = _make_signed_tx(
-        [(tx1_id, 1, alice_sk)],
-        [{"value": 60, "recipient": carol_pk}],
+    tx4 = _make_authorized_tx(
+        [(tx1_id, 1, alice_auth_key)],
+        [{"value": 60, "recipient": carol_addr}],
     )
     _append_block(chain, tx4)
 
@@ -272,95 +272,52 @@ def aml_chain(keys, genesis_aml_block):
         Carol: tx2 out1 (25, tainted)
         Dave:  tx4 out0 (60, untainted)
     """
-    alice_sk, alice_pk = keys["alice"]
-    bob_pk             = keys["bob"][1]
-    carol_sk, carol_pk = keys["carol"]
-    dave_sk,  dave_pk  = keys["dave"]
-    eve_sk,   eve_pk   = keys["eve"]
+    alice_auth_key, alice_addr = keys["alice"]
+    bob_addr             = keys["bob"][1]
+    carol_auth_key, carol_addr = keys["carol"]
+    dave_auth_key,  dave_addr  = keys["dave"]
+    eve_auth_key,   eve_addr   = keys["eve"]
 
     chain = Blockchain([genesis_aml_block])
     g_txid = compute_txid(genesis_aml_block.transaction)
 
     # Block 1: Eve → Carol
-    tx1 = _make_signed_tx(
-        [(g_txid, 1, eve_sk)],
-        [{"value": 50, "recipient": carol_pk}],
+    tx1 = _make_authorized_tx(
+        [(g_txid, 1, eve_auth_key)],
+        [{"value": 50, "recipient": carol_addr}],
     )
     _append_block(chain, tx1)
     tx1_id = compute_txid(tx1)
 
     # Block 2: Carol → Dave + Carol
-    tx2 = _make_signed_tx(
-        [(tx1_id, 0, carol_sk)],
-        [{"value": 25, "recipient": dave_pk}, {"value": 25, "recipient": carol_pk}],
+    tx2 = _make_authorized_tx(
+        [(tx1_id, 0, carol_auth_key)],
+        [{"value": 25, "recipient": dave_addr}, {"value": 25, "recipient": carol_addr}],
     )
     _append_block(chain, tx2)
     tx2_id = compute_txid(tx2)
 
     # Block 3: Alice → Bob + Alice
-    tx3 = _make_signed_tx(
-        [(g_txid, 0, alice_sk)],
-        [{"value": 40, "recipient": bob_pk}, {"value": 60, "recipient": alice_pk}],
+    tx3 = _make_authorized_tx(
+        [(g_txid, 0, alice_auth_key)],
+        [{"value": 40, "recipient": bob_addr}, {"value": 60, "recipient": alice_addr}],
     )
     _append_block(chain, tx3)
     tx3_id = compute_txid(tx3)
 
     # Block 4: Alice → Dave
-    tx4 = _make_signed_tx(
-        [(tx3_id, 1, alice_sk)],
-        [{"value": 60, "recipient": dave_pk}],
+    tx4 = _make_authorized_tx(
+        [(tx3_id, 1, alice_auth_key)],
+        [{"value": 60, "recipient": dave_addr}],
     )
     _append_block(chain, tx4)
 
     # Block 5: Dave (tainted) → Bob
-    tx5 = _make_signed_tx(
-        [(tx2_id, 0, dave_sk)],
-        [{"value": 25, "recipient": bob_pk}],
+    tx5 = _make_authorized_tx(
+        [(tx2_id, 0, dave_auth_key)],
+        [{"value": 25, "recipient": bob_addr}],
     )
     _append_block(chain, tx5)
 
     return chain
 
-
-# ---------------------------------------------------------------------------
-# Large-chain fixture for incremental-scan efficiency tests
-# ---------------------------------------------------------------------------
-
-@pytest.fixture(scope="session")
-def large_chain_and_head(keys):
-    """
-    Returns (full_chain, pre_scan_chain) for incremental-scan performance tests.
-
-    pre_scan_chain: 500 filler blocks, all with empty transactions (no outputs
-        for any wallet).  The wallet can scan these to establish its head.
-    full_chain: pre_scan_chain + exactly one new block whose single output pays
-        42 coins to Alice.
-
-    The pre_scan_chain and full_chain share the same list objects up to block
-    499, so building both is cheap.
-
-    The genesis block uses a timestamp-derived prev_hash (not null).
-    """
-    alice_pk = keys["alice"][1]
-
-    N_FILLER = 500
-    empty_tx = Transaction.from_dict({"txinputs": [], "txoutputs": []})
-    genesis = _make_genesis_block(empty_tx)
-    chain = Blockchain([genesis])
-    for _ in range(N_FILLER - 1):
-        prev_hash = compute_block_hash(chain[-1])
-        chain.append(Block(
-            prev_hash=prev_hash,
-            transaction=Transaction.from_dict({"txinputs": [], "txoutputs": []}),
-        ))
-
-    pre_scan_chain = Blockchain(list(chain.blocks))  # snapshot
-
-    new_tx = Transaction.from_dict({
-        "txinputs": [],
-        "txoutputs": [{"value": 42, "recipient": alice_pk}],
-    })
-    prev_hash = compute_block_hash(chain[-1])
-    full_chain = Blockchain(list(chain.blocks) + [Block(prev_hash=prev_hash, transaction=new_tx)])
-
-    return full_chain, pre_scan_chain

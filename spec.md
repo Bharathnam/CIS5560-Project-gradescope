@@ -72,7 +72,7 @@ The **UTXO model** (Unspent Transaction Output model) is the bookkeeping approac
 Here is the intuition: when Alice sends 5 coins to Bob, the system does not subtract 5 from Alice's balance and add 5 to Bob's. Instead, it creates a *new output* that says "5 coins belong to Bob," and marks Alice's old output as consumed. Bob's "balance" is simply the sum of all outputs currently addressed to him that have not yet been spent.
 
 A coin output that has not yet been consumed is called a **UTXO** (Unspent Transaction Output). The set of all UTXOs at any moment represents the total value in circulation. Every transaction:
-- **Consumes** one or more existing UTXOs as inputs (proving ownership with signatures).
+- **Consumes** one or more existing UTXOs as inputs (proving ownership with an appropriate authorization mechanism).
 - **Creates** one or more new UTXOs as outputs (assigning value to recipients).
 - Must be **value-preserving**: the total value in equals the total value out.
 
@@ -131,7 +131,7 @@ Before writing any code, read through these files:
 
 | File | Purpose |
 |------|---------|
-| `crypto_utils.py` | Key generation, signing/MAC, verification, KDF, encryption/decryption |
+| `crypto_utils.py` | Key generation, MACs, signatures, KDF, and symmetric and asymmetric encryption schemes |
 | `chain_utils.py` | Block/transaction parsing and hashing helpers |
 | `models.py` | Data model classes: `Block`, `Blockchain`, and domain types |
 | `address.py` | Defines `address` and `authkey` types and `generate_addr_and_key()` |
@@ -179,7 +179,7 @@ The following files are provided and **must not be modified**:
 
 The three components have distinct roles and interact through well-defined interfaces:
 
-**`Transaction`** (`transaction.py`) is the authorization layer. Before any transaction can be submitted to the validator, it must be authorized by the owners of the coins being spent. `Transaction` wraps unsigned transaction contents with whatever authorization data your implementation requires. The validator treats this as a black box: it asks `Transaction` whether the authorization is valid and acts on the boolean result.
+**`Transaction`** (`transaction.py`) is the authorization layer. Before any transaction can be submitted to the validator, it must be authorized by the owners of the coins being spent. `Transaction` wraps unauthorized transaction contents with whatever authorization data your implementation requires. The validator treats this as a black box: it asks `Transaction` whether the authorization is valid and acts on the boolean result.
 
 **`Validator`** (`validator.py`) is the chain authority. It maintains the blockchain and the set of currently unspent outputs (the UTXO set). When a user submits a `Transaction`, the validator validates it against all applicable rules and, if valid, appends it to the chain as a new block.
 
@@ -260,7 +260,7 @@ When designing your wallet storage scheme, consider what an adversary who posses
 
 ## 4. Function and File Responsibilities
 
-This section describes what you are responsible for implementing in each file. It explains the **interface and correctness-level behavior** of each component. How you design the internals-—-data structures, signing schemes, encryption formats-—-is up to you. The threat model in §3 carries the security expectations.
+This section describes what you are responsible for implementing in each file. It explains the **interface and correctness-level behavior** of each component. How you design the internals-—-data structures, authorization mechanisms, encryption formats-—-is up to you. The threat model in §3 carries the security expectations.
 
 ---
 
@@ -357,10 +357,10 @@ You must choose a data structure to track unspent outputs. **Include a short com
 
 ---
 
-#### `Validator.validate_transaction(signed_tx, blocklist)`
+#### `Validator.validate_transaction(authed_tx, blocklist)`
 
 ```python
-def validate_transaction(self, signed_tx: Transaction, blocklist: set[address]) -> None:
+def validate_transaction(self, authed_tx: Transaction, blocklist: set[address]) -> None:
 ```
 
 Validate a `Transaction` against the current UTXO state. Raise `ValueError` (with a descriptive message) if any validation rule is violated; return `None` implicitly if the transaction is valid.
@@ -371,17 +371,17 @@ The validator enforces the following rules on every submitted transaction:
 2. **All inputs exist**: every referenced `(prev_txid, prev_out_idx)` pair must be a currently unspent output.
 3. **Value conservation**: the sum of output values must equal the sum of input values.
 4. **AML compliance**: no output may pay to an address in `blocklist`.
-5. **Transaction authorization**: the transaction must be authorized by the rightful owners of all inputs, verified by calling `signed_tx.check_authorization(input_owners)` where `input_owners` is the list of addresses of the UTXO owners in input order.
+5. **Transaction authorization**: the transaction must be authorized by the rightful owners of all inputs, verified by calling `authed_tx.check_authorization(input_owners)` where `input_owners` is the list of addresses of the UTXO owners in input order.
 
 ---
 
-#### `Validator.append_block(signed_tx, blocklist=None)`
+#### `Validator.append_block(authed_tx, blocklist=None)`
 
 ```python
-def append_block(self, signed_tx: Transaction, blocklist: set[address] | None = None) -> None:
+def append_block(self, authed_tx: Transaction, blocklist: set[address] | None = None) -> None:
 ```
 
-Validate the signed transaction, then append it to `self.chain` as a new block. The new block's `prev_hash` must equal `compute_block_hash(self.chain[-1])`. The full `signed_tx` is stored in the block, and its authorization data is persisted via `to_dict()`, so `check_authorization` can be called on blocks retrieved from the chain in any session.
+Validate the authorized transaction, then append it to `self.chain` as a new block. The new block's `prev_hash` must equal `compute_block_hash(self.chain[-1])`. The full `authed_tx` is stored in the block, and its authorization data is persisted via `to_dict()`, so `check_authorization` can be called on blocks retrieved from the chain in any session.
 
 If `blocklist` is `None`, treat it as an empty set, which means that AML checks can be skipped.
 
@@ -522,7 +522,7 @@ Beyond `test_micro.py`, the Gradescope autograder runs a larger private test sui
 
 ## 6. Deliverables and Dates
 
-### Deliverable 1 — Design Document (due April 15)
+### Deliverable 1 — Design Document (due April 17)
 
 Submit a design document, **typeset in LaTeX**, via Gradescope by **April 15**. Your document must address each of the following prompts.
 
@@ -539,7 +539,7 @@ Explain how you represent addresses and authorization keys in your implementatio
 
 1. Explain how transaction authorization works in your design. What data does your authorization cover, how is it produced, and how is it verified? What security guarantees is your scheme intended to provide?
 
-2. Why is it important to include the authorization data on the chain (and therefore in the `to_full_dict` and `from_full_dict`)? What could a malicious validator hope to achive if they were omitted?
+2. Why is it important to include the authorization data on the chain (and therefore in the `to_dict` and `from_dict`)? What could a malicious validator hope to achive if they were omitted?
 
 #### Validator
 
@@ -557,4 +557,4 @@ We will provide feedback on the design document before the implementation deadli
 
 ### Deliverable 2 — Implementation (due April 27)
 
-Submit your completed `address.py`, `transaction.py`, `validator.py`, and `wallet.py` via Gradescope. An autograder will run the full test suite and report your score. You may resubmit as many times as you like before the deadline — use Gradescope to check your progress incrementally. As a reminder, passing all the gradescope tests is nessesary but not sufficient for full points. The course staff will review your implenetation directly during grading, examining security and efficiency properties.
+Submit your completed `address.py`, `transaction.py`, `validator.py`, and `wallet.py` via Gradescope. An autograder will run the full test suite and report your score. You may resubmit as many times as you like before the deadline — use Gradescope to check your progress incrementally. As a reminder, passing all the gradescope tests is necessary but not sufficient for full points. The course staff will review your implementation directly during grading, examining security and efficiency properties.
